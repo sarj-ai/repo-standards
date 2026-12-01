@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 _RULE = "repository/artifacts/migration-consolidation"
 _MANIFEST = f'repository_id = "example"\ncomponents = []\nenabled_rules = ["{_RULE}"]\n'
+_DBMATE_SQL = "-- migrate:up\nSELECT 1;\n-- migrate:down\nSELECT 2;\n"
 
 
 @pytest.mark.parametrize(
@@ -229,6 +230,118 @@ def test_staged_uses_selected_index_and_cannot_be_hidden_by_unstaged_deletions(
     report = analyze_repository(RepositoryAnalysisRequest(root=repository, staged=True))
     assert len(report.diagnostics) == 1
     assert selected_index.read_bytes() == selected_bytes
+
+
+@pytest.mark.parametrize("stream", ["db/migrations", "database/changes"])
+def test_reports_duplicate_dbmate_version_from_the_staged_tree(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, stream: str
+) -> None:
+    if stream == "database/changes":
+        manifest = _MANIFEST.replace("components = []", "") + (
+            '\n[[components]]\nid = "db"\nkind = "migration-set"\n'
+            'path = "database/changes"\nowner = "@example/database"\n'
+        )
+        _write(repository, ".repo-standards/repository.toml", manifest)
+    existing = f"{stream}/20260601120000_create_accounts.sql"
+    added = f"{stream}/20260601120000_add_notifications.sql"
+    _write(repository, existing, _DBMATE_SQL)
+    _commit(repository)
+
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repository / ".git/pending-index"))
+    _git(repository, "read-tree", "HEAD")
+    _write(repository, added, _DBMATE_SQL.replace("SELECT 1", "SELECT 2"))
+    _git(repository, "add", added)
+    (repository / added).unlink()
+    _write(repository, existing, "SELECT 3;\n")
+
+    report = analyze_repository(RepositoryAnalysisRequest(root=repository, staged=True))
+    assert report.completion == "complete"
+    (diagnostic,) = report.diagnostics
+    assert diagnostic.subject_kind == "duplicate-dbmate-version"
+    assert diagnostic.severity == "warning"
+    assert diagnostic.path == added
+    assert diagnostic.observed == "20260601120000"
+    assert diagnostic.manifest_anchor == f"migration_streams.{stream}"
+    assert tuple(item.location.path for item in diagnostic.related_locations) == (existing,)
+
+
+def test_two_new_dbmate_files_with_one_version_produce_only_the_collision_warning(
+    repository: Path,
+) -> None:
+    base = _git(repository, "rev-parse", "HEAD")
+    _write(repository, "db/migrations/20260601120000_create_accounts.sql", _DBMATE_SQL)
+    _write(repository, "db/migrations/20260601120000_add_notifications.sql", _DBMATE_SQL)
+    _commit(repository)
+    report = analyze_repository(RepositoryAnalysisRequest(root=repository, base_revision=base))
+    assert report.completion == "complete"
+    assert [item.subject_kind for item in report.diagnostics] == ["duplicate-dbmate-version"]
+
+
+@pytest.mark.parametrize(
+    ("existing", "added", "content"),
+    [
+        (
+            "db/migrations/20260601120000_create_accounts.sql",
+            "db/migrations/20260601120001_add_notifications.sql",
+            _DBMATE_SQL,
+        ),
+        (
+            "db/migrations/20260601120000_create_accounts.sql",
+            "events/migrations/20260601120000_add_notifications.sql",
+            _DBMATE_SQL,
+        ),
+        (
+            "db/migrations/20260601120000_create_accounts.sql",
+            "db/migrations/archive/20260601120000_add_notifications.sql",
+            _DBMATE_SQL,
+        ),
+        (
+            "tests/migrations/20260601120000_create_accounts.sql",
+            "tests/migrations/20260601120000_add_notifications.sql",
+            _DBMATE_SQL,
+        ),
+        (
+            "db/migrations/0001_create_accounts.sql",
+            "db/migrations/0001_add_notifications.sql",
+            "SELECT 1;\n",
+        ),
+        (
+            "db/migrations/20260601120000_create_accounts.sql",
+            "db/migrations/20260601120000_add_notifications.sql",
+            "SELECT 1;\n",
+        ),
+        (
+            "db/migrations/20260601120000_accounts.up.sql",
+            "db/migrations/20260601120000_accounts.down.sql",
+            "SELECT 1;\n",
+        ),
+    ],
+    ids=("unique", "separate", "nested", "fixtures", "wrangler", "unmarked", "reversible"),
+)
+def test_dbmate_version_comparison_keeps_neighboring_layouts_clean(
+    repository: Path, existing: str, added: str, content: str
+) -> None:
+    _write(repository, existing, content)
+    base = _commit(repository)
+    _write(repository, added, content)
+    _commit(repository)
+    report = analyze_repository(RepositoryAnalysisRequest(root=repository, base_revision=base))
+    assert report.completion == "complete"
+    assert report.diagnostics == ()
+
+
+def test_existing_dbmate_collision_and_exact_move_do_not_warn(repository: Path) -> None:
+    _write(repository, "db/migrations/20260601120000_create_accounts.sql", _DBMATE_SQL)
+    _write(repository, "db/migrations/20260601120000_add_notifications.sql", _DBMATE_SQL)
+    source = "events/migrations/20260601120000_create_events.sql"
+    _write(repository, source, _DBMATE_SQL)
+    base = _commit(repository)
+    _git(repository, "mv", source, "events/migrations/20260601120000_create_event_log.sql")
+    _write(repository, "db/migrations/20260601120000_create_accounts.sql", _DBMATE_SQL + "\n")
+    _commit(repository)
+    report = analyze_repository(RepositoryAnalysisRequest(root=repository, base_revision=base))
+    assert report.completion == "complete"
+    assert report.diagnostics == ()
 
 
 def test_declared_custom_root_is_retained_from_base_manifest(repository: Path) -> None:

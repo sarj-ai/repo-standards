@@ -42,7 +42,9 @@ from repo_standards.policy_sarj.makefiles import (
 )
 from repo_standards.policy_sarj.migrations import (
     MIGRATION_CONSOLIDATION_RULE_ID,
+    dbmate_version_candidates,
     explicit_migration_roots,
+    has_dbmate_directives,
     is_non_consolidatable_migration,
     migration_roots,
     protected_roots,
@@ -316,9 +318,6 @@ def with_migration_comparison(
     head_roots = migration_roots(
         snapshot.manifest, tuple(item.path for item in snapshot.inspection.tracked_files)
     )
-    head_files = _flag_lone_concurrent_indexes(
-        root, head, snapshot.inspection.tracked_files, base_files, head_roots
-    )
     base_paths = tuple(item.path for item in base_files)
     if base is not None and provenance.manifest_path in base_paths:
         manifest_blob = read_tracked_blob_contents(
@@ -334,14 +333,15 @@ def with_migration_comparison(
             | set(explicit_migration_roots(snapshot.manifest))
         )
     )
+    comparison = MigrationComparison(
+        protected_roots(base_roots, head_roots),
+        base_files,
+        snapshot.inspection.tracked_files,
+        explicit_roots=explicit_roots,
+    )
     return replace(
         snapshot,
-        migration_comparison=MigrationComparison(
-            protected_roots(base_roots, head_roots),
-            base_files,
-            head_files,
-            explicit_roots=explicit_roots,
-        ),
+        migration_comparison=_with_migration_content_evidence(root, head, comparison, head_roots),
         provenance=replace(
             provenance,
             comparison=ComparisonProvenance(
@@ -353,33 +353,52 @@ def with_migration_comparison(
     )
 
 
-def _flag_lone_concurrent_indexes(
+def _with_migration_content_evidence(
     root: Path,
     head: GitIdentity,
-    files: tuple[TrackedFileEvidence, ...],
-    base_files: tuple[TrackedFileEvidence, ...],
+    comparison: MigrationComparison,
     roots: tuple[str, ...],
-) -> tuple[TrackedFileEvidence, ...]:
-    known: set[tuple[str, str]] = (
-        {(item.path, item.object_id) for item in base_files} if roots else set()
-    )
-    paths = tuple(
-        item.path
-        for item in files
-        if item.path.endswith(".sql")
-        and (item.path, item.object_id) not in known
-        and any(item.path.startswith(f"{prefix}/") for prefix in roots)
-    )
+) -> MigrationComparison:
+    changed = _changed_sql_paths(comparison, roots)
+    candidates = {
+        path for group in dbmate_version_candidates(comparison).values() for path in group
+    }
+    paths = tuple(sorted(changed | candidates))
     flagged: set[str] = set()
+    dbmate_paths: set[str] = set()
     for start in range(0, len(paths), _BLOB_BATCH):
         blobs = read_tracked_blob_contents(root, paths[start : start + _BLOB_BATCH], identity=head)
-        flagged.update(item.path for item in blobs if is_non_consolidatable_migration(item.content))
-    return tuple(
+        flagged.update(
+            item.path
+            for item in blobs
+            if item.path in changed and is_non_consolidatable_migration(item.content)
+        )
+        dbmate_paths.update(
+            item.path
+            for item in blobs
+            if item.path in candidates and has_dbmate_directives(item.content)
+        )
+    files = tuple(
         replace(item, non_consolidatable=item.path in flagged)
         if item.non_consolidatable != (item.path in flagged)
         else item
-        for item in files
+        for item in comparison.head_files
     )
+    return replace(comparison, head_files=files, dbmate_paths=frozenset(dbmate_paths))
+
+
+def _changed_sql_paths(comparison: MigrationComparison, roots: tuple[str, ...]) -> set[str]:
+    if not roots:
+        return set()
+    prefixes = tuple(f"{root}/" for root in roots)
+    known = {(item.path, item.object_id) for item in comparison.base_files}
+    return {
+        item.path
+        for item in comparison.head_files
+        if item.path.endswith(".sql")
+        and item.path.startswith(prefixes)
+        and (item.path, item.object_id) not in known
+    }
 
 
 def _comparison_base(root: Path, head: GitIdentity, base_revision: str | None) -> _ComparisonBase:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 import re
 from typing import TYPE_CHECKING
@@ -19,6 +20,7 @@ from repo_standards.core.models import (
 if TYPE_CHECKING:
     from repo_standards.core.models import (
         Manifest,
+        MigrationComparison,
         RepositorySnapshot,
         RuleDefinition,
         TrackedFileEvidence,
@@ -29,6 +31,9 @@ MIGRATION_CONSOLIDATION_RULE_ID = RuleId("repository/artifacts/migration-consoli
 _FLYWAY_VERSION = re.compile(r"[VU]([0-9]+(?:[._][0-9]+)*)__[^/]+\.sql\Z")
 _NESTED_REVISION_PARTS = 2
 _DBMATE_MARKER = re.compile(r"--\s*migrate:(up|down)\b(.*)", re.IGNORECASE)
+_DBMATE_FILENAME = re.compile(r"([0-9]{14})(?![0-9]).*\.sql")
+_DBMATE_UP = re.compile(rb"^--[ \t]*migrate:up(?=[ \t\r]|$)", re.MULTILINE)
+_DBMATE_DOWN = re.compile(rb"^--[ \t]*migrate:down(?=[ \t\r]|$)", re.MULTILINE)
 _CONCURRENT_INDEX = re.compile(
     r"(?:CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+INDEX)\s+CONCURRENTLY\b", re.IGNORECASE
 )
@@ -54,6 +59,18 @@ _AUTO_ROOT_EXCLUDED = frozenset(
         "generated",
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class _DbmateCollision:
+    root: str
+    version: str
+    existing: tuple[str, ...]
+    added: tuple[str, ...]
+
+    @property
+    def redundant_paths(self) -> tuple[str, ...]:
+        return self.added if self.existing else self.added[1:]
 
 
 def explicit_migration_roots(manifest: Manifest | None) -> tuple[str, ...]:
@@ -103,14 +120,41 @@ def protected_roots(base: tuple[str, ...], head: tuple[str, ...]) -> tuple[str, 
     )
 
 
+def dbmate_version_candidates(
+    comparison: MigrationComparison,
+) -> dict[tuple[str, str], tuple[str, ...]]:
+    roots = frozenset(comparison.roots)
+    base_paths = {item.path for item in comparison.base_files}
+    groups: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for item in comparison.head_files:
+        root, _, name = item.path.rpartition("/")
+        if root not in roots or name.endswith((".up.sql", ".down.sql")):
+            continue
+        if version := _DBMATE_FILENAME.fullmatch(name):
+            groups[root, version[1]].append(item.path)
+    return {
+        coordinate: tuple(sorted(paths))
+        for coordinate, paths in sorted(groups.items())
+        if len(paths) > 1 and not base_paths.issuperset(paths)
+    }
+
+
+def has_dbmate_directives(content: bytes) -> bool:
+    up = _DBMATE_UP.search(content)
+    return up is not None and _DBMATE_DOWN.search(content, up.end()) is not None
+
+
 def migration_diagnostics(
     snapshot: RepositorySnapshot, *, rule: RuleDefinition
 ) -> tuple[Diagnostic, ...]:
     comparison = snapshot.migration_comparison
     if comparison is None:
         return ()
-    diagnostics: list[Diagnostic] = []
-    for root, revisions in _new_revisions(snapshot).items():
+    collisions = _dbmate_collisions(comparison)
+    diagnostics = [_dbmate_diagnostic(item, snapshot.manifest, rule) for item in collisions]
+    duplicates = {path for item in collisions for path in item.redundant_paths}
+    for root, new_revisions in _new_revisions(snapshot).items():
+        revisions = tuple(item for item in new_revisions if item.path not in duplicates)
         if len(revisions) <= 1:
             continue
         component = nearest_component(root, snapshot.manifest.components)
@@ -149,6 +193,58 @@ def migration_diagnostics(
             )
         )
     return tuple(diagnostics)
+
+
+def _dbmate_collisions(comparison: MigrationComparison) -> tuple[_DbmateCollision, ...]:
+    base_paths = {item.path for item in comparison.base_files}
+    collisions: list[_DbmateCollision] = []
+    for (root, version), candidates in dbmate_version_candidates(comparison).items():
+        confirmed = comparison.dbmate_paths.intersection(candidates)
+        added = tuple(sorted(confirmed - base_paths))
+        if len(confirmed) > 1 and added:
+            existing = tuple(sorted(confirmed & base_paths))
+            collisions.append(_DbmateCollision(root, version, existing, added))
+    return tuple(collisions)
+
+
+def _dbmate_diagnostic(
+    collision: _DbmateCollision, manifest: Manifest, rule: RuleDefinition
+) -> Diagnostic:
+    component = nearest_component(collision.root, manifest.components)
+    primary, *other_additions = collision.added
+    count = len(collision.existing) + len(collision.added)
+    return Diagnostic(
+        rule_id=rule.rule_id,
+        rule_version=rule.version,
+        severity=rule.severity,
+        evidence_level="verified",
+        component_id=component.component_id if component else ComponentId("repository"),
+        subject_kind="duplicate-dbmate-version",
+        observed=collision.version,
+        expected="one tracked SQL file per dbmate version in each stream",
+        observed_value=count,
+        expected_value=1,
+        message=(
+            f"{count} tracked SQL files in {collision.root} share "
+            f"dbmate version {collision.version}."
+        ),
+        path=primary,
+        manifest_anchor=f"migration_streams.{collision.root}",
+        location=SourceLocation(primary, line=1),
+        related_locations=tuple(
+            RelatedLocation(SourceLocation(path, line=1), "Same dbmate version")
+            for path in (*collision.existing, *other_additions)
+        ),
+        remediation=Remediation(
+            summary="Assign the unapplied migration an unused version in this stream.",
+            steps=(
+                "Confirm which migration has been applied before renaming.",
+                "Keep applied migration filenames intact.",
+                "Update any references to the renamed path.",
+            ),
+            validation=("Rerun against the same exact Git base or staged index.",),
+        ),
+    )
 
 
 def _new_revisions(snapshot: RepositorySnapshot) -> dict[str, tuple[TrackedFileEvidence, ...]]:
