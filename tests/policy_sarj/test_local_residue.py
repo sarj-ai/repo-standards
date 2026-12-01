@@ -91,7 +91,15 @@ def _findings(snapshot: RepositorySnapshot) -> tuple[Diagnostic, ...]:
         pytest.param("Thumbs.db", id="windows-thumbnail-cache"),
         pytest.param(".eslintcache", id="eslint-default-cache"),
         pytest.param(".coverage", id="coverage-default-data"),
+        pytest.param(".coverage.build-host.4242.781234", id="numeric-coverage-shard"),
+        pytest.param(".COVERAGE.ci.eu-1.4243.XaBcDeFx", id="tagged-coverage-shard"),
+        pytest.param(".coverage.ci_eu-1.pid4244.XaBc3eFx", id="pid-coverage-shard"),
+        pytest.param(".coverage.ci_eu-1.pid4244.XaBc3eFx.HBC12de3ab8h", id="hashed-coverage-shard"),
         pytest.param("pkg/__pycache__/module.cpython-315.pyc", id="python-cache-directory"),
+        pytest.param("services/ledger/.PyTest_Cache/v/cache/nodeids", id="pytest-cache-directory"),
+        pytest.param(
+            "services/ledger/.mypy_cache/3.14/amount.meta.json", id="mypy-cache-directory"
+        ),
         pytest.param("vendor/APP.PYC", id="vendor-name-no-exemption"),
         pytest.param("fixtures/INPUT.PYO", id="fixture-name-no-exemption"),
         pytest.param("node_modules/TSConfig.TSBUILDINFO", id="dependency-name-no-exemption"),
@@ -116,7 +124,7 @@ def test_cache_and_metadata_conventions_require_review(path: str) -> None:
     assert len(findings) == 1
     finding = findings[0]
     assert finding.path == finding.observed == path
-    assert finding.rule_version == 2
+    assert finding.rule_version == 3
     assert finding.severity == "error"
     assert finding.evidence_level == "verified"
     assert finding.location is not None
@@ -150,7 +158,10 @@ def test_cache_and_metadata_conventions_require_review(path: str) -> None:
         pytest.param("eslintcache", id="eslint-basename-without-dot"),
         pytest.param("data.cache", id="generic-cache-data"),
         pytest.param(".coverage.db", id="coverage-database-fixture"),
-        pytest.param(".coverage.host.123.abc", id="parallel-coverage-file"),
+        pytest.param(".coverage.host.123.abc", id="custom-coverage-suffix"),
+        pytest.param(".coverage.host.123.781234.json", id="coverage-shard-example-with-extension"),
+        pytest.param(".coverage.host.manual.781234", id="coverage-filename-without-pid"),
+        pytest.param("sample.coverage.host.123.781234", id="coverage-basename-substring"),
         pytest.param("data.coverage", id="coverage-looking-data-extension"),
         pytest.param(".coveragerc", id="coverage-configuration"),
         pytest.param(".eslintcache/input.ts", id="eslint-cache-directory-segment"),
@@ -160,6 +171,13 @@ def test_cache_and_metadata_conventions_require_review(path: str) -> None:
         pytest.param("Thumb\u017f.db", id="unicode-confusable-not-ascii-convention"),
         pytest.param(".DS_\uff33tore", id="fullwidth-confusable"),
         pytest.param("demos/app/backups/scenario.json", id="backup-directory-without-underscore"),
+        pytest.param(
+            "fixtures/.pytest_cache_example/v/cache/nodeids", id="pytest-directory-prefix"
+        ),
+        pytest.param(
+            "fixtures/archived.mypy_cache/3.14/amount.meta.json", id="mypy-directory-suffix"
+        ),
+        pytest.param("notes/.pytest_cache", id="pytest-directory-name-as-file"),
         pytest.param("notes/_backups", id="residue-directory-name-as-file"),
         pytest.param("build/run.out", id="generic-output-data"),
     ],
@@ -230,6 +248,7 @@ def test_review_fingerprint_tracks_filename_instead_of_cache_content() -> None:
         pytest.param("fixtures/legacy.pyc", id="bytecode-fixture"),
         pytest.param("fixtures/.eslintcache", id="eslint-cache-fixture"),
         pytest.param("fixtures/.coverage", id="coverage-data-fixture"),
+        pytest.param("fixtures/.coverage.sample.pid4242.Xabc123x", id="coverage-shard-fixture"),
     ],
 )
 def test_intentional_fixture_uses_existing_exact_reviewed_exception(fixture_path: str) -> None:
@@ -281,7 +300,9 @@ def _repository(root: Path) -> None:
     (root / ".repo-standards/repository.toml").write_text(
         'repository_id = "example-repository"\ncomponents = []\n', encoding="utf-8"
     )
-    (root / ".gitignore").write_text("*.pyc\n.eslintcache\n.coverage\n", encoding="utf-8")
+    (root / ".gitignore").write_text(
+        "*.pyc\n.eslintcache\n.coverage\n.coverage.*\n.pytest_cache/\n", encoding="utf-8"
+    )
     _git(root, "init", "--quiet")
     _git(root, "add", ".")
     _git(
@@ -297,7 +318,16 @@ def _repository(root: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("filename", ["cache.pyc", ".eslintcache", ".coverage"])
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "cache.pyc",
+        ".eslintcache",
+        ".coverage",
+        "services/ledger/.pytest_cache/v/cache/nodeids",
+        "services/ledger/.coverage.build-host.4242.781234",
+    ],
+)
 def test_forced_tracked_ignored_cache_uses_selected_index_then_cleans(
     tmp_path: Path, filename: str
 ) -> None:
@@ -308,7 +338,10 @@ def test_forced_tracked_ignored_cache_uses_selected_index_then_cleans(
     initial = analyze_repository(request)
     assert initial.completion == "complete"
     assert initial.diagnostics == ()
-    (tmp_path / filename).write_bytes(b"this inert fixture is never imported")
+    cache = tmp_path / filename
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    contents = b"this inert fixture is never imported"
+    cache.write_bytes(contents)
     untracked = analyze_repository(request)
     assert untracked.completion == "complete"
     assert untracked.diagnostics == ()
@@ -319,6 +352,9 @@ def test_forced_tracked_ignored_cache_uses_selected_index_then_cleans(
         (finding.rule_id, finding.path, finding.severity) for finding in enabled.diagnostics
     ] == [(_RULE_ID, filename, "error")]
     assert analyze_repository(replace(request, staged=False)).diagnostics == ()
+    cache.unlink()
+    assert analyze_repository(request).diagnostics == enabled.diagnostics
+    cache.write_bytes(contents)
     disabled = analyze_repository(replace(request, enabled_rule_ids=()))
     assert disabled.completion == "complete"
     assert disabled.diagnostics == ()
@@ -326,7 +362,7 @@ def test_forced_tracked_ignored_cache_uses_selected_index_then_cleans(
     clean = analyze_repository(request)
     assert clean.completion == "complete"
     assert clean.diagnostics == ()
-    assert (tmp_path / filename).is_file()
+    assert cache.is_file()
 
 
 @pytest.mark.parametrize(

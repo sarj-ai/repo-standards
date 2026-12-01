@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from repo_standards.core.canonical import ComponentIndex
@@ -19,7 +20,16 @@ if TYPE_CHECKING:
 LOCAL_RESIDUE_RULE_ID = RuleId("repository/artifacts/local-residue")
 _RESIDUE_SUFFIXES = (".pyc", ".pyo", ".tsbuildinfo", ".bak", ".orig", ".backup", ".log", ".err")
 _STATE_BASENAMES = frozenset({".ds_store", "thumbs.db", ".eslintcache", ".coverage"})
-_RESIDUE_DIRECTORIES = frozenset({"_backups", "_chats", ".firecrawl"})
+_RESIDUE_DIRECTORIES = frozenset(
+    {"_backups", "_chats", ".firecrawl", ".pytest_cache", ".mypy_cache"}
+)
+# Coverage.py used a numeric or tagged random suffix before adding the pid marker and data hash.
+_PARALLEL_COVERAGE_BASENAME = re.compile(
+    r"\.coverage\.(?:"
+    r"(?:[a-z0-9_-]+\.)+[0-9]+\.(?:[0-9]{6}|x[a-z]{6}x)"
+    r"|[a-z0-9_-]+\.pid[0-9]+\.x[a-z0-9]{6}x(?:\.h[a-z0-9]{10}h)?"
+    r")"
+)
 
 
 def local_residue_diagnostics(
@@ -85,4 +95,5 @@ def _is_local_residue_path(path: str) -> bool:
         basename.endswith(_RESIDUE_SUFFIXES)
         or basename in _STATE_BASENAMES
         or not _RESIDUE_DIRECTORIES.isdisjoint(directories)
+        or _PARALLEL_COVERAGE_BASENAME.fullmatch(basename) is not None
     )

@@ -425,7 +425,7 @@ wheels = [
 
 [[package]]
 name = "repo-standards"
-version = "8.22.3"
+version = "8.23.0"
 source = { editable = "." }
 dependencies = [
     { name = "conventional-pre-commit" },
