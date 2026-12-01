@@ -549,14 +549,16 @@ RULES = (
     ),
     Rule(
         rule_id=LOCAL_RESIDUE_RULE_ID,
-        version=2,
+        version=3,
         default_severity="error",
         title="Review tracked caches, backups, logs, coverage data and OS metadata",
         description=(
             "Tracked .pyc, .pyo, .tsbuildinfo, .bak, .orig, .backup, .log and .err filenames, "
-            "exact .DS_Store, Thumbs.db, .eslintcache and .coverage basenames, and every path "
-            "under a _backups, _chats or .firecrawl directory, case-insensitively, need review "
-            "as local residue. Other directories grant no exemptions."
+            "exact .DS_Store, Thumbs.db, .eslintcache and .coverage basenames, Coverage.py "
+            "parallel data filenames, and every path under a _backups, _chats, .firecrawl, "
+            ".pytest_cache or .mypy_cache directory need review as local residue. Matching is "
+            "case-insensitive. Parallel data filenames require the generated hostname, process ID "
+            "and random suffix shape. Other directories grant no exemptions."
         ),
         why=(
             "Interpreter bytecode, incremental build or lint state, coverage data and desktop "
@@ -608,10 +610,21 @@ RULES = (
                 expected_severity="error",
             ),
             _example(
+                example_id="sarj-artifact-local-residue-pytest-cache",
+                title="Retain the test and untrack pytest's local cache",
+                language="json",
+                before=_tracked_files_example(
+                    "services/ledger/tests/test_amount.py",
+                    "services/ledger/.pytest_cache/v/cache/nodeids",
+                ),
+                after=_tracked_files_example("services/ledger/tests/test_amount.py"),
+                expected_severity="error",
+            ),
+            _example(
                 example_id="sarj-artifact-local-residue-coverage-data",
                 title="Retain coverage settings and untrack measured state",
                 language="json",
-                before=_tracked_files_example(".coveragerc", ".coverage"),
+                before=_tracked_files_example(".coveragerc", ".coverage.worker.pid4242.Xabc123x"),
                 after=_tracked_files_example(".coveragerc"),
                 expected_severity="error",
             ),
@@ -1246,7 +1259,7 @@ RULE_GOVERNANCE = tuple(
 POLICY_SPEC = PolicySpec(
     schema_version=2,
     policy_id=PolicyId("sarj"),
-    policy_version=55,
+    policy_version=56,
     profile_id=PROFILE_ID,
     title="Sarj repository standard",
     component_kinds=tuple(kind.value for kind in ComponentKind),
