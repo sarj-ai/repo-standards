@@ -25,7 +25,7 @@ const DESCRIPTIONS = {
   "repository/artifacts/makefile-growth":
     "New or larger Makefiles need an exception.",
   "repository/artifacts/migration-consolidation":
-    "Review multiple new SQL migrations per stream.",
+    "Review multiple new SQL revisions and duplicate dbmate versions per stream.",
   "repository/artifacts/operational-script-tests":
     "Review tests in operational directories.",
   "repository/artifacts/script-test-directories":

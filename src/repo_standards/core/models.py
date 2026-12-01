@@ -528,6 +528,7 @@ class MigrationComparison:
     base_files: tuple[TrackedFileEvidence, ...]
     head_files: tuple[TrackedFileEvidence, ...]
     explicit_roots: tuple[str, ...] = ()
+    dbmate_paths: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
