@@ -401,14 +401,26 @@ def test_test_edits_since_review_are_counted(tmp_path: Path, path: str) -> None:
     assert result.excluded_lines == 0
 
 
-def test_exclusion_policy_since_review_is_loaded_from_reviewed_change(tmp_path: Path) -> None:
+def test_diff_and_exclusion_attributes_since_review_use_replayed_tree(tmp_path: Path) -> None:
     branch = _reviewed_branch(tmp_path)
-    (branch.path / ".gitattributes").write_text("** pr-size-excluded\n", encoding="utf-8")
+    attributes = branch.path / ".gitattributes"
+    attributes.write_text("generated/** pr-size-excluded\nsrc/*.data -diff\n", encoding="utf-8")
+    reviewed = _commit(branch.path, "reviewed binary policy")
+    attributes.write_text("** pr-size-excluded\nsrc/new.py -diff\n", encoding="utf-8")
+    (branch.path / "src" / "new.data").write_text("opaque data\n", encoding="utf-8")
     (branch.path / "src" / "new.py").write_text("review_me = True\n", encoding="utf-8")
-
     head = _commit(branch.path, "attempt policy bypass")
 
-    assert _since_review(branch, head) == 3
+    result = analyze_size_since_review(
+        branch.path, reviewed=reviewed, base=branch.base_revision, head=head
+    )
+
+    assert result is not None
+    assert result.files == (
+        PullRequestFileSize(".gitattributes", 2, 2, "production"),
+        PullRequestFileSize("src/new.data", 0, 0, "binary"),
+        PullRequestFileSize("src/new.py", 1, 0, "production"),
+    )
 
 
 def test_unavailable_reviewed_commit_cannot_be_measured(tmp_path: Path) -> None:
