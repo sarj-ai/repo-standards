@@ -43,6 +43,8 @@ _STATUS_CONTEXT: Final = "Review Policy"
 _MAX_PAGES: Final = 100
 _MAX_ITEMS: Final = 10_000
 _PER_PAGE: Final = 100
+# The posted "Review Policy" status is the verdict; the run fails only when no
+# final status could be posted, so a deliberate block is not also a red run.
 _INCOMPLETE_EXIT: Final = 2
 _ISSUE_RENDER_LIMIT: Final = 5
 _ISSUE_TEXT_LIMIT: Final = 300
@@ -1469,7 +1471,7 @@ def reconcile_merge_group(  # ruff: ignore[too-many-branches] -- merge queue val
     _write_output("receipt-path", "")
     _write_output("tier", "merge-group")
     _write_output("merge-ready", str(passed).lower())
-    return 0 if passed else 1
+    return 0
 
 
 def _write_output(name: str, value: str) -> None:
@@ -1696,7 +1698,7 @@ def reconcile(args: ReconciliationCommand) -> int:  # ruff: ignore[too-many-stat
     _write_output("receipt-path", str(receipt_path))
     _write_output("tier", str(tier))
     _write_output("merge-ready", str(final_passed).lower())
-    return 0 if final_passed else 1
+    return 0
 
 
 def _require_final_activation(
