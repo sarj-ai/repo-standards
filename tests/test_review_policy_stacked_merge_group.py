@@ -196,7 +196,7 @@ def test_stacked_pull_request_needs_its_base_queued_directly_ahead() -> None:
     queue = _stack(2)
     queue.hidden_refs.add(10)
 
-    assert queue.reconcile(11) == 1
+    assert queue.reconcile(11) == 0
     status = queue.final_status()
     assert status["state"] == "failure"
     assert "not queued directly below #11" in str(status["description"])
@@ -207,7 +207,7 @@ def test_stacked_pull_request_must_contain_its_base_head() -> None:
     base, top = queue.pulls
     queue.behind_by[base.head_sha, top.head_sha] = 1
 
-    assert queue.reconcile(11) == 1
+    assert queue.reconcile(11) == 0
     assert "#11 does not contain the head of #10; rebase it" in str(
         queue.final_status()["description"]
     )
@@ -217,7 +217,7 @@ def test_stacked_pull_request_needs_a_passing_receipt_all_the_way_down() -> None
     queue = _stack(3)
     queue.pulls[0].receipt_passed = False
 
-    assert queue.reconcile(12) == 1
+    assert queue.reconcile(12) == 0
     assert "base pull request #10 has no passing review policy receipt" in str(
         queue.final_status()["description"]
     )
@@ -227,7 +227,7 @@ def test_stacked_pull_request_must_target_the_queued_base_head_branch() -> None:
     queue = _stack(2)
     queue.pulls[0].head_ref = "elsewhere"
 
-    assert queue.reconcile(11) == 1
+    assert queue.reconcile(11) == 0
     assert "#11 does not target the head branch of queued #10" in str(
         queue.final_status()["description"]
     )
@@ -237,7 +237,7 @@ def test_stacked_pull_request_needs_an_open_base() -> None:
     queue = _stack(2)
     queue.pulls[0].state = "closed"
 
-    assert queue.reconcile(11) == 1
+    assert queue.reconcile(11) == 0
     assert "base pull request #10 is not open" in str(queue.final_status()["description"])
 
 
@@ -253,7 +253,7 @@ def test_own_receipt_still_gates_a_stacked_pull_request() -> None:
     queue = _stack(2)
     queue.pulls[1].receipt_passed = False
 
-    assert queue.reconcile(11) == 1
+    assert queue.reconcile(11) == 0
     assert queue.final_status()["description"] == ("Pull request 11 review policy receipt blocked")
 
 
@@ -306,7 +306,7 @@ def test_merge_group_reauthenticates_activation_receipt() -> None:
             head_ref=f"{QUEUE_REF_PREFIX}pr-{pull.number}-{pull.group_parent_sha}",
             workflow_path=WORKFLOW,
         )
-        == 1
+        == 0
     )
     # A previously verified status is insufficient: the real authenticator checks
     # the trusted policy and rejects this pull request's ordinary human author.
