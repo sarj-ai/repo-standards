@@ -245,39 +245,6 @@ def analyze_pull_request_size(
     )
 
 
-def analyze_size_since_review(
-    root: Path,
-    *,
-    reviewed: str,
-    base: str,
-    head: str,
-    generated_attribute: str = "pr-size-excluded",
-) -> PullRequestSize | None:
-    resolved = root.resolve(strict=True)
-    try:
-        reviewed_base = _git(resolved, "merge-base", base, reviewed).decode().strip()
-        head_base = _git(resolved, "merge-base", base, head).decode().strip()
-        merged = _git(
-            resolved,
-            "merge-tree",
-            "--write-tree",
-            f"--merge-base={reviewed_base}",
-            head_base,
-            reviewed,
-            accepted_exit_codes=(0, 1),
-        )
-        replayed = merged.decode().split("\n", 1)[0].strip()
-        return _classified_size(
-            resolved,
-            base=replayed,
-            head=head,
-            records=_numstat(resolved, replayed, head),
-            generated_attribute=generated_attribute,
-        )
-    except ConfigurationError:
-        return None
-
-
 def _classified_size(
     root: Path,
     *,
@@ -392,7 +359,6 @@ def _git(
     root: Path,
     *arguments: str,
     input_bytes: bytes | None = None,
-    accepted_exit_codes: tuple[int, ...] = (0,),
 ) -> bytes:
     executable = shutil.which("git")
     if executable is None:
@@ -408,6 +374,6 @@ def _git(
         )
     except OSError, subprocess.TimeoutExpired:
         ConfigurationError.fail("Git could not complete pull-request size analysis")
-    if completed.returncode not in accepted_exit_codes:
+    if completed.returncode != 0:
         ConfigurationError.fail("Git could not resolve the requested pull-request revisions")
     return completed.stdout

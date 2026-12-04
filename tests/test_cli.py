@@ -256,8 +256,6 @@ base_ref = "preview"
 head_prefix = "automation/promote-dev-"
 
 [pull_request.review_policy]
-zero_review_below_counted_lines = 200
-two_reviews_above_counted_lines = 800
 migration_roots = ["db/migrations"]
 required_checks = ["ci"]
 required_body_sections = ["What & why", "QA impact / blast radius"]
@@ -291,6 +289,7 @@ def _review_policy_evidence(  # ruff: ignore[too-many-arguments] - focused fixtu
     check_head: str | None = None,
     threads_resolved: bool = True,
     include_merge_risk: bool = True,
+    is_draft: bool = False,
 ) -> Path:
     if include_merge_risk:
         body += "\n" + _MERGE_RISK_BODY
@@ -305,7 +304,7 @@ def _review_policy_evidence(  # ruff: ignore[too-many-arguments] - focused fixtu
                 "head_ref": head_ref,
                 "base_repository_id": 123,
                 "head_repository_id": head_repository_id,
-                "is_draft": False,
+                "is_draft": is_draft,
                 "author_login": author_login,
                 "author_is_bot": author_is_bot,
                 "required_checks_complete": checks_complete,
@@ -354,17 +353,27 @@ def _promotion_evidence(  # ruff: ignore[too-many-arguments] - independent trust
     )
 
 
-@pytest.mark.parametrize(("lines", "tier", "ready"), [(30, 0, True), (300, 1, False)])
-def test_test_churn_participates_in_review_policy(
-    tmp_path: Path, lines: int, tier: int, ready: bool
+@pytest.mark.parametrize(
+    ("is_draft", "head_repository_id", "reasons"),
+    [
+        (False, _FIXTURE_REPOSITORY_ID, []),
+        (True, _FIXTURE_REPOSITORY_ID, ["draft_pull_request"]),
+        (False, GitHubRepositoryId(456), ["cross_repository_pull_request"]),
+    ],
+)
+def test_review_policy_measures_large_changes_without_requiring_approval(
+    tmp_path: Path, *, is_draft: bool, head_repository_id: GitHubRepositoryId, reasons: list[str]
 ) -> None:
+    lines = 900
     base = _review_policy_fixture(tmp_path)
     (tmp_path / "README.md").write_text("base\nsmall correction\n", encoding="utf-8")
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_large.py").write_text("assert True\n" * lines, encoding="utf-8")
     _commit_changes(tmp_path)
     head = _git(tmp_path, "rev-parse", "HEAD")
-    evidence = _review_policy_evidence(tmp_path, head=head)
+    evidence = _review_policy_evidence(
+        tmp_path, head=head, is_draft=is_draft, head_repository_id=head_repository_id
+    )
 
     result = runner.invoke(
         app,
@@ -381,12 +390,14 @@ def test_test_churn_participates_in_review_policy(
         ],
     )
 
+    ready = not reasons
     assert result.exit_code == (0 if ready else 1), result.stdout
     payload = _json_object(result.stdout)
     assert payload["command"] == "pull-request review-policy"
     assert payload["conclusion"] == ("passed" if ready else "findings")
     summary = _object(payload["summary"])
-    assert summary["tier"] == tier
+    assert summary["required_human_reviews"] == 0
+    assert summary["reasons"] == reasons
     assert summary["merge_ready"] is ready
     size = _object(payload["size"])
     assert size["counted_lines"] == lines + 1
@@ -466,45 +477,12 @@ def test_pull_request_review_policy_migration_floor_blocks_without_approval(
 
     assert result.exit_code == 1
     summary = _object(_json_object(result.stdout)["summary"])
-    assert summary["tier"] == 1
+    assert summary["required_human_reviews"] == 1
     assert summary["touches_migration"] is True
     assert summary["reasons"] == [
-        "zero_review_threshold",
         "migration_review_floor",
         "approvals_missing",
     ]
-
-
-def test_pull_request_review_policy_requires_two_reviews_above_800_lines(
-    tmp_path: Path,
-) -> None:
-    base = _review_policy_fixture(tmp_path)
-    (tmp_path / "large.py").write_text("value = 1\n" * 801, encoding="utf-8")
-    _commit_changes(tmp_path)
-    head = _git(tmp_path, "rev-parse", "HEAD")
-    evidence = _review_policy_evidence(tmp_path, head=head)
-
-    result = runner.invoke(
-        app,
-        [
-            "pull-request",
-            "review-policy",
-            str(tmp_path),
-            "--base",
-            base,
-            "--head",
-            head,
-            "--evidence",
-            str(evidence),
-        ],
-    )
-
-    assert result.exit_code == 1
-    payload = _json_object(result.stdout)
-    summary = _object(payload["summary"])
-    assert summary["tier"] == 2
-    assert summary["current_human_approvals"] == 0
-    assert summary["reasons"] == ["two_review_threshold", "approvals_missing"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -514,11 +492,12 @@ class RebasedReview:
     head: str
 
 
-def _rebased_after_review(repository: Path, *, edit_lines: int) -> RebasedReview:
+def _rebased_after_review(repository: Path) -> RebasedReview:
     _review_policy_fixture(repository)
     _git(repository, "branch", "-M", "dev")
     _git(repository, "switch", "--quiet", "-c", "feature")
-    (repository / "feature.py").write_text("value = 1\n" * 300, encoding="utf-8")
+    (repository / "domain").mkdir()
+    (repository / "domain" / "feature.py").write_text("value = 1\n" * 300, encoding="utf-8")
     _commit_changes(repository)
     reviewed = _git(repository, "rev-parse", "HEAD")
     _git(repository, "switch", "--quiet", "dev")
@@ -536,28 +515,13 @@ def _rebased_after_review(repository: Path, *, edit_lines: int) -> RebasedReview
         "--quiet",
         "dev",
     )
-    if edit_lines:
-        (repository / "edit.py").write_text("edit = 1\n" * edit_lines, encoding="utf-8")
-        _commit_changes(repository)
+    (repository / "edit.py").write_text("edit = 1\n" * 801, encoding="utf-8")
+    _commit_changes(repository)
     return RebasedReview(base, reviewed, _git(repository, "rev-parse", "HEAD"))
 
 
-@pytest.mark.parametrize(
-    ("edit_lines", "merge_ready", "reasons"),
-    [
-        (0, True, ["one_review_threshold", "approval_carried_forward"]),
-        (500, True, ["one_review_threshold", "approval_carried_forward"]),
-        (801, False, ["two_review_threshold", "approval_carried_forward", "approvals_missing"]),
-    ],
-)
-def test_pull_request_review_policy_carries_approval_across_rebase(
-    tmp_path: Path,
-    *,
-    edit_lines: int,
-    merge_ready: bool,
-    reasons: list[str],
-) -> None:
-    rebased = _rebased_after_review(tmp_path, edit_lines=edit_lines)
+def test_pull_request_review_policy_carries_approval_across_rebase(tmp_path: Path) -> None:
+    rebased = _rebased_after_review(tmp_path)
     evidence = _review_policy_evidence(
         tmp_path,
         head=rebased.head,
@@ -579,14 +543,15 @@ def test_pull_request_review_policy_carries_approval_across_rebase(
         ],
     )
 
-    assert result.exit_code == (0 if merge_ready else 1), result.stdout
+    assert result.exit_code == 0, result.stdout
     payload = _json_object(result.stdout)
-    assert _object(payload["summary"])["reasons"] == reasons
+    summary = _object(payload["summary"])
+    assert summary["required_human_reviews"] == 1
+    assert summary["reasons"] == ["domain_review_floor", "approval_carried_forward"]
     assert payload["earlier_approvals"] == [
         {
             "reviewer": "human",
             "commit_sha": rebased.reviewed,
-            "counted_lines_since_review": edit_lines,
             "carried_forward": True,
             "allowlisted_bot": False,
         }
@@ -620,7 +585,7 @@ def test_pull_request_review_policy_verified_transition_skips_size_body_and_revi
     assert result.exit_code == 0, result.stdout
     payload = _json_object(result.stdout)
     summary = _object(payload["summary"])
-    assert summary["tier"] == 0
+    assert summary["required_human_reviews"] == 0
     assert summary["transition_exemption"] == "promote"
     assert summary["missing_body_sections"] == []
     assert isinstance(summary["reasons"], list)
@@ -671,7 +636,7 @@ def test_review_policy_accepts_a_verified_refreshed_promotion(tmp_path: Path) ->
     assert result.exit_code == 0, result.stdout
     summary = _object(_json_object(result.stdout)["summary"])
     assert summary["transition_exemption"] == "promote"
-    assert summary["tier"] == 0
+    assert summary["required_human_reviews"] == 0
 
 
 @pytest.mark.parametrize(
@@ -826,7 +791,6 @@ def test_pull_request_review_policy_transition_requires_exact_trusted_identity(
     payload = _json_object(result.stdout)
     summary = _object(payload["summary"])
     assert summary["transition_exemption"] is None
-    assert summary["tier"] == 2
     assert isinstance(summary["reasons"], list)
     assert "bot_authored_pull_request" in summary["reasons"]
     assert _object(payload["size"])["classification"] == "measured"
@@ -870,6 +834,27 @@ def _approvals(head: str, count: int) -> list[dict[str, JSONValue]]:
     ]
 
 
+def test_review_policy_ignores_legacy_size_thresholds(tmp_path: Path) -> None:
+    base = _review_policy_fixture(tmp_path)
+    (tmp_path / "small.py").write_text("value = 1\n")
+    _commit_changes(tmp_path)
+    head = _git(tmp_path, "rev-parse", "HEAD")
+    evidence = _review_policy_evidence(tmp_path, head=head)
+    policy = tmp_path / ".repo-standards" / "repository.toml"
+    policy.write_text(
+        policy.read_text() + "zero_review_below_counted_lines = 100000001\n"
+        "two_reviews_above_counted_lines = -1\n"
+    )
+
+    current = _invoke_review_policy(tmp_path, base=base, head=head, evidence=evidence)
+    legacy = _invoke_review_policy(
+        tmp_path, base=base, head=head, evidence=evidence, manifest=policy
+    )
+
+    assert current.exit_code == 0
+    assert legacy == current
+
+
 @pytest.mark.parametrize("explicit_manifest", [False, True])
 def test_review_policy_description_limit_cannot_be_relaxed_by_candidate(
     tmp_path: Path, explicit_manifest: bool
@@ -896,7 +881,7 @@ def test_review_policy_description_limit_cannot_be_relaxed_by_candidate(
     )
 
     assert run.exit_code == 1
-    assert run.summary["reasons"] == ["zero_review_threshold", "body_too_long"]
+    assert run.summary["reasons"] == ["body_too_long"]
 
 
 @pytest.mark.parametrize("explicit_manifest", [False, True])
@@ -925,7 +910,7 @@ def test_review_policy_prose_limit_cannot_be_relaxed_by_candidate(
     )
 
     assert run.exit_code == 1
-    assert run.summary["reasons"] == ["zero_review_threshold", "body_prose_too_long"]
+    assert run.summary["reasons"] == ["body_prose_too_long"]
     prose_characters = _object(run.summary["description"])["prose_characters"]
     assert isinstance(prose_characters, int)
     assert prose_characters > 500
@@ -1012,47 +997,17 @@ def test_migration_isolation_sees_renames_and_excluded_tests(
 
 
 @pytest.mark.parametrize(
-    ("changed_lines", "approvals", "exit_code", "tier", "reasons"),
+    ("approvals", "reasons"),
     [
-        pytest.param(
-            1,
-            0,
-            1,
-            1,
-            ["zero_review_threshold", "author_review_floor", "approvals_missing"],
-            id="small-change-without-approval-blocks",
-        ),
-        pytest.param(
-            1,
-            1,
-            0,
-            1,
-            ["zero_review_threshold", "author_review_floor"],
-            id="small-change-with-one-approval-passes",
-        ),
-        pytest.param(300, 1, 0, 1, ["one_review_threshold"], id="one-review-tier-passes"),
-        pytest.param(
-            900,
-            1,
-            1,
-            2,
-            ["two_review_threshold", "approvals_missing"],
-            id="two-review-tier-needs-two",
-        ),
-        pytest.param(900, 2, 0, 2, ["two_review_threshold"], id="two-review-tier-passes"),
+        (0, ["author_review_floor", "approvals_missing"]),
+        (1, ["author_review_floor"]),
     ],
 )
-def test_review_policy_allowlisted_bot_author_always_needs_human_approval(  # ruff: ignore[too-many-arguments] - one decision-table row per tier
-    tmp_path: Path,
-    *,
-    changed_lines: int,
-    approvals: int,
-    exit_code: int,
-    tier: int,
-    reasons: list[str],
+def test_review_policy_allowlisted_bot_author_always_needs_human_approval(
+    tmp_path: Path, approvals: int, reasons: list[str]
 ) -> None:
     base = _review_policy_fixture(tmp_path, trusted_bot_authors=("sarj-bulbul[bot]",))
-    (tmp_path / "fix.py").write_text("value = 1\n" * changed_lines, encoding="utf-8")
+    (tmp_path / "fix.py").write_text("value = 1\n" * 900, encoding="utf-8")
     _commit_changes(tmp_path)
     head = _git(tmp_path, "rev-parse", "HEAD")
     evidence = _review_policy_evidence(
@@ -1065,9 +1020,9 @@ def test_review_policy_allowlisted_bot_author_always_needs_human_approval(  # ru
 
     run = _invoke_review_policy(tmp_path, base=base, head=head, evidence=evidence)
 
-    assert run.exit_code == exit_code
-    assert run.summary["merge_ready"] is (exit_code == 0)
-    assert run.summary["tier"] == tier
+    assert run.exit_code == (0 if approvals else 1)
+    assert run.summary["merge_ready"] is bool(approvals)
+    assert run.summary["required_human_reviews"] == 1
     assert run.summary["current_human_approvals"] == approvals
     assert run.summary["reasons"] == reasons
 
@@ -1093,7 +1048,7 @@ def test_review_policy_unlisted_bot_author_stays_blocked(
 
     assert run.exit_code == 1
     assert run.summary["merge_ready"] is False
-    assert run.summary["reasons"] == ["one_review_threshold", "bot_authored_pull_request"]
+    assert run.summary["reasons"] == ["bot_authored_pull_request"]
 
 
 def test_review_policy_ignores_trusted_bot_authors_added_by_the_pull_request(
@@ -1125,7 +1080,7 @@ def test_review_policy_ignores_trusted_bot_authors_added_by_the_pull_request(
     )
 
     assert run.exit_code == 1
-    assert run.summary["reasons"] == ["one_review_threshold", "bot_authored_pull_request"]
+    assert run.summary["reasons"] == ["bot_authored_pull_request"]
 
 
 def test_review_policy_allowlisted_bot_promotion_keeps_its_transition_exemption(
@@ -1141,7 +1096,7 @@ def test_review_policy_allowlisted_bot_promotion_keeps_its_transition_exemption(
 
     assert run.exit_code == 0
     assert run.summary["transition_exemption"] == "promote"
-    assert run.summary["tier"] == 0
+    assert run.summary["required_human_reviews"] == 0
 
 
 ALLOWLISTED_BOT_REVIEWER = "348999126:bulbul-review[bot]"
@@ -1208,7 +1163,7 @@ def test_review_policy_ignores_a_listed_bot_approval_on_a_bot_authored_pull_requ
     assert run.exit_code == 1
     assert run.summary["current_allowlisted_bot_approvals"] == 0
     assert run.summary["reasons"] == [
-        "one_review_threshold",
+        "author_review_floor",
         "allowlisted_bot_approval_not_counted",
         "approvals_missing",
     ]
@@ -1656,8 +1611,7 @@ def test_promoted_contracts_block_cli_without_changing_finding_identity(
 ) -> None:
     policy = (
         '\n[pull_request.commit_history]\nadvisory_base_ref = "main"\n'
-        "[pull_request.review_policy]\nzero_review_below_counted_lines = 200\n"
-        "two_reviews_above_counted_lines = 800\nmigration_roots = []\n"
+        "[pull_request.review_policy]\nmigration_roots = []\n"
         'required_checks = ["ci"]\nrequired_body_sections = ["Summary", "Test evidence"]\n'
         if rule == "repository/documentation/pull-request-template-sections"
         else ""

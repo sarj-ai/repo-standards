@@ -21,8 +21,6 @@ from .models import (
 from .pull_request_size import is_test_path
 
 
-ZERO_REVIEW_BELOW_LINES = 200
-ONE_REVIEW_MAXIMUM_LINES = 800
 MIGRATION_REVIEW_FLOOR = 1
 ALLOWLISTED_BOT_APPROVAL_LIMIT = 1
 MIGRATION_EXCEPTION_REVIEW_COUNT = 2
@@ -72,9 +70,6 @@ class ReviewState(StrEnum):
 class ReviewPolicyReason(StrEnum):
     """Stable, machine-readable explanations emitted by the evaluator."""
 
-    ZERO_REVIEW_THRESHOLD = "zero_review_threshold"
-    ONE_REVIEW_THRESHOLD = "one_review_threshold"
-    TWO_REVIEW_THRESHOLD = "two_review_threshold"
     MIGRATION_REVIEW_FLOOR = "migration_review_floor"
     AUTHOR_REVIEW_FLOOR = "author_review_floor"
     HEAD_EVIDENCE_MISSING = "head_evidence_missing"
@@ -101,9 +96,6 @@ class ReviewPolicyReason(StrEnum):
 
 
 _BLOCKING_REASONS = frozenset(ReviewPolicyReason) - {
-    ReviewPolicyReason.ZERO_REVIEW_THRESHOLD,
-    ReviewPolicyReason.ONE_REVIEW_THRESHOLD,
-    ReviewPolicyReason.TWO_REVIEW_THRESHOLD,
     ReviewPolicyReason.MIGRATION_REVIEW_FLOOR,
     ReviewPolicyReason.AUTHOR_REVIEW_FLOOR,
     ReviewPolicyReason.APPROVAL_CARRIED_FORWARD,
@@ -115,8 +107,6 @@ _BLOCKING_REASONS = frozenset(ReviewPolicyReason) - {
 
 @dataclass(frozen=True, slots=True)
 class ReviewPolicyConfig:
-    zero_review_below_lines: int = ZERO_REVIEW_BELOW_LINES
-    one_review_maximum_lines: int = ONE_REVIEW_MAXIMUM_LINES
     migration_review_floor: RequiredReviewCount = MIGRATION_REVIEW_FLOOR
     migration_roots: tuple[str, ...] = ()
     author_review_floor: RequiredReviewCount = 0
@@ -128,15 +118,6 @@ class ReviewPolicyConfig:
     maximum_prose_characters: int = DEFAULT_MAXIMUM_PROSE_CHARACTERS
 
     def __post_init__(self) -> None:
-        if type(self.zero_review_below_lines) is not int or self.zero_review_below_lines <= 0:
-            message = "zero-review threshold must be a positive integer"
-            raise ValueError(message)
-        if (
-            type(self.one_review_maximum_lines) is not int
-            or self.one_review_maximum_lines < self.zero_review_below_lines
-        ):
-            message = "one-review maximum must be at least the zero-review threshold"
-            raise ValueError(message)
         for name, floor in (
             ("migration", self.migration_review_floor),
             ("author", self.author_review_floor),
@@ -181,23 +162,10 @@ class RequiredCheckEvidence:
 
 
 @dataclass(frozen=True, slots=True)
-class SinceReviewEvidence:
-    counted_lines: int
-    changed_paths: tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        if type(self.counted_lines) is not int or self.counted_lines < 0:
-            message = "counted lines since review must be a non-negative integer"
-            raise ValueError(message)
-        _validate_paths(self.changed_paths, "changed path since review")
-
-
-@dataclass(frozen=True, slots=True)
 class HumanReviewEvidence:
     reviewer: str
     state: ReviewState
     commit_sha: GitObjectId | None
-    since_review: SinceReviewEvidence | None = None
     allowlisted_bot: bool = False
 
     def __post_init__(self) -> None:
@@ -211,7 +179,6 @@ class HumanReviewEvidence:
 
 @dataclass(frozen=True, slots=True)
 class ReviewPolicyEvidence:
-    counted_lines: int
     changed_paths: tuple[str, ...]
     evaluated_head_sha: GitObjectId
     current_head_sha: GitObjectId | None
@@ -223,9 +190,6 @@ class ReviewPolicyEvidence:
     migration_exception: MigrationCouplingException | None = None
 
     def __post_init__(self) -> None:
-        if type(self.counted_lines) is not int or self.counted_lines < 0:
-            message = "counted lines must be a non-negative integer"
-            raise ValueError(message)
         if type(self.body) is not str:
             message = "pull request body must be a string"
             raise TypeError(message)
@@ -277,8 +241,7 @@ def evaluate_review_policy(
     if config is None:
         config = ReviewPolicyConfig()
     reasons: list[ReviewPolicyReason] = []
-    required_reviews = _line_threshold(evidence.counted_lines, config=config)
-    reasons.append(_threshold_reason(required_reviews))
+    required_reviews: RequiredReviewCount = 0
 
     touches_migration = _touches_migration(
         changed_paths=evidence.changed_paths,
@@ -414,26 +377,6 @@ def _validate_paths(paths: tuple[str, ...], kind: str) -> None:
         if normalized != path:
             message = f"{kind} must be a normalized repository-relative path: {path!r}"
             raise ValueError(message)
-
-
-def _line_threshold(
-    counted_lines: int,
-    *,
-    config: ReviewPolicyConfig,
-) -> RequiredReviewCount:
-    if counted_lines < config.zero_review_below_lines:
-        return 0
-    if counted_lines <= config.one_review_maximum_lines:
-        return 1
-    return 2
-
-
-def _threshold_reason(required_reviews: RequiredReviewCount) -> ReviewPolicyReason:
-    return (
-        ReviewPolicyReason.ZERO_REVIEW_THRESHOLD,
-        ReviewPolicyReason.ONE_REVIEW_THRESHOLD,
-        ReviewPolicyReason.TWO_REVIEW_THRESHOLD,
-    )[required_reviews]
 
 
 def _touches_migration(*, changed_paths: tuple[str, ...], migration_roots: tuple[str, ...]) -> bool:

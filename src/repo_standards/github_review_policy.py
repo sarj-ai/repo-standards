@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import json
@@ -75,46 +74,12 @@ class MergeGroupPullRequest(NamedTuple):
 
 
 @dataclass(frozen=True, slots=True)
-class PolicyAccepted:
-    kind: ClassVar[Literal["accepted"]] = "accepted"
-    passed: ClassVar[Literal[True]] = True
-    reason: ClassVar[None] = None
-
-
-@dataclass(frozen=True, slots=True)
-class PolicyRejected:
-    # The policy receipt already contains the substantive refusal evidence.
-    kind: ClassVar[Literal["policy-rejected"]] = "policy-rejected"
-    passed: ClassVar[Literal[False]] = False
-    reason: ClassVar[None] = None
-
-
-type OperationalPolicyReason = Literal[
-    "review_optional_lane_disabled",
-    "review_optional_fork_blocked",
-    "review_optional_bot_author_blocked",
-    "review_optional_draft_blocked",
-]
-
-
-@dataclass(frozen=True, slots=True)
-class OperationalPolicyRejected:
-    kind: ClassVar[Literal["operational-rejected"]] = "operational-rejected"
-    passed: ClassVar[Literal[False]] = False
-    reason: OperationalPolicyReason
-
-
-type FinalPolicyDecision = PolicyAccepted | PolicyRejected | OperationalPolicyRejected
-
-
-@dataclass(frozen=True, slots=True)
 class PullRequestCommand:
     kind: ClassVar[Literal["pull-request"]] = "pull-request"
     root: str
     manifest_path: str
     pr_number: PullRequestNumber
     required_check_app_id: GitHubAppId
-    review_optional_enabled: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,7 +105,6 @@ class Arguments(argparse.Namespace):
         self.merge_group_head_ref: str | None = None
         self.required_check_app_id = 15368
         self.policy_workflow_path = ".github/workflows/review-policy.yml"
-        self.review_optional_enabled = False
 
 
 def reconciliation_command(args: Arguments) -> ReconciliationCommand:
@@ -171,7 +135,6 @@ def reconciliation_command(args: Arguments) -> ReconciliationCommand:
         args.manifest_path,
         PullRequestNumber(args.pr_number),
         GitHubAppId(args.required_check_app_id),
-        args.review_optional_enabled,
     )
 
 
@@ -527,93 +490,6 @@ def ensure_git_objects(root: Path, snapshot: PullRequestSnapshot) -> None:
             )
     for revision in (snapshot.base_sha, snapshot.head_sha):
         _run_git(root, "cat-file", "-e", f"{revision}^{{commit}}")
-
-
-type GitCommandRunner = Callable[
-    [Sequence[str], Mapping[str, str]], subprocess.CompletedProcess[str]
-]
-
-
-def _run_reviewed_git(
-    arguments: Sequence[str], environment: Mapping[str, str]
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed executable and exact provider SHA
-        arguments,
-        check=False,
-        capture_output=True,
-        text=True,
-        env=environment,
-        timeout=_COMMAND_TIMEOUT_SECONDS,
-    )
-
-
-def fetch_reviewed_commits(
-    root: Path,
-    reviews: Sequence[Mapping[str, str | bool | None]],
-    *,
-    head_sha: str,
-    token: str,
-    server_url: str,
-    run_git: GitCommandRunner = _run_reviewed_git,
-) -> dict[str, str]:
-    reviewed = sorted(
-        {
-            commit_sha
-            for review in reviews
-            if review.get("state") == "approved"
-            and isinstance(commit_sha := review.get("commit_sha"), str)
-            and commit_sha != head_sha
-        }
-    )
-    environment = _fetch_environment(token=token, server_url=server_url)
-    unavailable: dict[str, str] = {}
-    for revision in reviewed:
-        reason = _reviewed_commit_failure(root, revision, environment, run_git)
-        if reason is not None:
-            unavailable[revision] = reason
-    return unavailable
-
-
-def _reviewed_commit_failure(
-    root: Path, revision: str, environment: Mapping[str, str], run_git: GitCommandRunner
-) -> str | None:
-    try:
-        present = run_git(
-            ("git", "-C", str(root), "cat-file", "-e", f"{revision}^{{commit}}"), environment
-        )
-        if present.returncode == 0:
-            return None
-        fetched = run_git(
-            ("git", "-C", str(root), "fetch", "--no-tags", "origin", revision), environment
-        )
-    except subprocess.TimeoutExpired:
-        return "git command timed out"
-    except OSError:
-        return "git command could not start"
-    if fetched.returncode == 0:
-        return None
-    lines = [line for line in fetched.stderr.splitlines() if line.strip()]
-    return lines[-1].strip() if lines else "git fetch failed"
-
-
-def _fetch_environment(*, token: str, server_url: str) -> dict[str, str]:
-    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    if not token:
-        return environment
-    # The checkout persists no credentials, so the token reaches this fetch through the
-    # environment and never .git/config. An empty value first clears a header actions/checkout
-    # persisted for the same URL, because GitHub rejects two Authorization headers.
-    key = f"http.{server_url.rstrip('/')}/.extraheader"
-    credential = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    count = int(environment.get("GIT_CONFIG_COUNT", "0"))
-    environment |= {
-        "GIT_CONFIG_COUNT": str(count + 2),
-        f"GIT_CONFIG_KEY_{count}": key,
-        f"GIT_CONFIG_VALUE_{count}": "",
-        f"GIT_CONFIG_KEY_{count + 1}": key,
-        f"GIT_CONFIG_VALUE_{count + 1}": f"AUTHORIZATION: basic {credential}",
-    }
-    return environment
 
 
 def trusted_manifest(
@@ -1017,33 +893,27 @@ def render_comment(
     receipt: Mapping[str, JSONValue],
     *,
     final_passed: bool,
-    lane_enabled: bool,
-    operational_reason: str | None,
-    unavailable: Mapping[str, str],
 ) -> str:
     summary = _summary(receipt)
     size = _mapping(receipt.get("size"), "review policy receipt size")
-    tier = summary.get("tier", "?")
+    required = summary.get("required_human_reviews", "?")
     reasons = _optional_array(summary.get("reasons"))
     reason_items = ["unknown"] if reasons is None else [str(item) for item in reasons]
-    if operational_reason is not None:
-        reason_items.append(operational_reason)
-    reason_text = ", ".join(reason_items)
+    reason_text = ", ".join(reason_items) or "none"
     missing = ", ".join(
         str(item) for item in _optional_array(summary.get("missing_body_sections")) or ()
     )
     missing_line = f"- Incomplete body sections: `{missing}`\n" if missing else ""
-    lane = "enabled" if lane_enabled else "disabled"
     earlier = receipt.get("earlier_approvals")
     earlier_lines = "".join(
-        _earlier_approval_line(_mapping(item, "earlier approval"), unavailable)
+        _earlier_approval_line(_mapping(item, "earlier approval"))
         for item in _optional_array(earlier) or ()
     )
     return (
         f"{_COMMENT_MARKER}\n"
         "### Review policy\n\n"
         f"- Decision: **{'pass' if final_passed else 'blocked'}**\n"
-        f"- Tier: **{tier}** human review(s) required\n"
+        f"- Human reviews required: **{required}**\n"
         f"{_approvals_line(summary)}"
         f"- Counted size: **{size.get('counted_lines', '?')}** lines "
         f"({size.get('excluded_lines', '?')} excluded)\n"
@@ -1051,7 +921,6 @@ def render_comment(
         f"- Migration: **{'yes' if summary.get('touches_migration') else 'no'}**\n"
         f"- Domain: **{'yes' if summary.get('touches_domain') else 'no'}**\n"
         f"{_description_line(summary, receipt)}"
-        f"- Review-optional lane: **{lane}**\n"
         f"- Reasons: `{reason_text}`\n"
         f"{missing_line}\n"
         f"Evaluated head `{_evaluated_head(receipt)}`.\n"
@@ -1090,22 +959,12 @@ def _approvals_line(summary: Mapping[str, JSONValue]) -> str:
     return f"{line}\n"
 
 
-def _earlier_approval_line(
-    approval: Mapping[str, JSONValue], unavailable: Mapping[str, str]
-) -> str:
+def _earlier_approval_line(approval: Mapping[str, JSONValue]) -> str:
     reviewer = str(approval.get("reviewer", "unknown")).rpartition(":")[2]
     commit_sha = str(approval.get("commit_sha", ""))
     commit = commit_sha[:12]
-    lines = approval.get("counted_lines_since_review")
-    reason = unavailable.get(commit_sha)
-    if reason is not None:
-        measured = f"approved commit unavailable (`{reason}`)"
-    elif lines is None:
-        measured = "not measurable"
-    else:
-        measured = f"{lines} counted lines since"
     kind = "allowlisted bot approval" if approval.get("allowlisted_bot") is True else "approval"
-    return f"- Earlier {kind} by @{reviewer} on `{commit}`: {measured}\n"
+    return f"- Earlier {kind} by @{reviewer} on `{commit}`\n"
 
 
 def _evaluated_head(receipt: Mapping[str, JSONValue]) -> JSONValue:
@@ -1469,7 +1328,6 @@ def reconcile_merge_group(  # ruff: ignore[too-many-branches] -- merge queue val
         target_url=_workflow_url(),
     )
     _write_output("receipt-path", "")
-    _write_output("tier", "merge-group")
     _write_output("merge-ready", str(passed).lower())
     return 0
 
@@ -1488,34 +1346,6 @@ def _workflow_url() -> str | None:
     if server and repository and run_id:
         return f"{server}/{repository}/actions/runs/{run_id}"
     return None
-
-
-def final_policy_decision(  # ruff: ignore[too-many-return-statements] -- explicit fail-closed decisions
-    *,
-    policy_passed: bool,
-    tier: JSONValue,
-    lane_enabled: bool,
-    same_repository: bool,
-    author_is_bot: bool,
-    draft: bool,
-    transition_exempt: bool = False,
-    verified_activation: VerifiedActivation | None = None,
-) -> FinalPolicyDecision:
-    if policy_passed and (type(tier) is not int or tier not in {0, 1, 2}):
-        raise ReconciliationError("accepted policy requires valid tier evidence")
-    if verified_activation is not None and same_repository and not draft:
-        return PolicyAccepted() if policy_passed else PolicyRejected()
-    if not policy_passed or tier != 0 or (transition_exempt and same_repository and not draft):
-        return PolicyAccepted() if policy_passed else PolicyRejected()
-    if not lane_enabled:
-        return OperationalPolicyRejected("review_optional_lane_disabled")
-    if not same_repository:
-        return OperationalPolicyRejected("review_optional_fork_blocked")
-    if author_is_bot:
-        return OperationalPolicyRejected("review_optional_bot_author_blocked")
-    if draft:
-        return OperationalPolicyRejected("review_optional_draft_blocked")
-    return PolicyAccepted()
 
 
 def reconcile(args: ReconciliationCommand) -> int:  # ruff: ignore[too-many-statements] - orchestration stays linear and auditable
@@ -1564,13 +1394,6 @@ def reconcile(args: ReconciliationCommand) -> int:  # ruff: ignore[too-many-stat
         )
         if collected.snapshot != snapshot:
             raise ReconciliationError("pull request changed before evidence collection completed")
-        unavailable = fetch_reviewed_commits(
-            root,
-            collected.reviews,
-            head_sha=snapshot.head_sha,
-            token=github_token,
-            server_url=os.environ.get("GITHUB_SERVER_URL", "https://github.com"),
-        )
         evidence = {
             "schema_version": 1,
             "pr_number": args.pr_number,
@@ -1628,33 +1451,12 @@ def reconcile(args: ReconciliationCommand) -> int:  # ruff: ignore[too-many-stat
             target_url=_workflow_url(),
         )
         _write_output("receipt-path", str(receipt_path))
-        _write_output("tier", "unknown")
         _write_output("merge-ready", "false")
         return _INCOMPLETE_EXIT
 
     activation = _activation_from_receipt(client, snapshot, receipt)
-    summary = _summary(receipt)
-    tier = summary.get("tier")
-    policy_passed = command.returncode == 0 and summary.get("merge_ready") is True
-    same_repository = snapshot.head_repository_id == snapshot.base_repository_id
-    decision = final_policy_decision(
-        policy_passed=policy_passed,
-        tier=tier,
-        lane_enabled=args.review_optional_enabled,
-        same_repository=same_repository,
-        author_is_bot=author_is_bot,
-        draft=snapshot.draft,
-        transition_exempt=summary.get("transition_exemption") is not None,
-        verified_activation=activation,
-    )
-    final_passed, operational_reason = decision.passed, decision.reason
-    comment = render_comment(
-        receipt,
-        final_passed=final_passed,
-        lane_enabled=args.review_optional_enabled,
-        operational_reason=operational_reason,
-        unavailable=unavailable,
-    )
+    final_passed = command.returncode == 0 and _summary(receipt).get("merge_ready") is True
+    comment = render_comment(receipt, final_passed=final_passed)
     upsert_comment(client, args.pr_number, comment)
     _write_step_summary(comment)
 
@@ -1683,10 +1485,10 @@ def reconcile(args: ReconciliationCommand) -> int:  # ruff: ignore[too-many-stat
         (
             "Verified activation: review policy passed"
             if activation is not None
-            else f"Tier {tier}: review policy passed"
+            else "Review policy passed"
         )
         if final_passed
-        else f"Tier {tier}: review policy blocked"
+        else "Review policy blocked"
     )
     post_status(
         client,
@@ -1696,7 +1498,6 @@ def reconcile(args: ReconciliationCommand) -> int:  # ruff: ignore[too-many-stat
         target_url=_workflow_url(),
     )
     _write_output("receipt-path", str(receipt_path))
-    _write_output("tier", str(tier))
     _write_output("merge-ready", str(final_passed).lower())
     return 0
 
@@ -1767,7 +1568,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--merge-group-head-ref")
     parser.add_argument("--required-check-app-id", type=int, default=15368)
     parser.add_argument("--policy-workflow-path", default=".github/workflows/review-policy.yml")
-    parser.add_argument("--review-optional-enabled", action="store_true")
     return parser
 
 

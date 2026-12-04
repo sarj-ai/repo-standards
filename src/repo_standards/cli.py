@@ -96,7 +96,6 @@ from repo_standards.core.pull_request_size import (
     PullRequestFileSize,
     PullRequestSize,
     analyze_pull_request_size,
-    analyze_size_since_review,
 )
 from repo_standards.core.render import baseline_dict, baseline_schema, render_text, report_dict
 from repo_standards.core.review_policy import (
@@ -107,7 +106,6 @@ from repo_standards.core.review_policy import (
     ReviewPolicyEvidence,
     ReviewPolicyResult,
     ReviewState,
-    SinceReviewEvidence,
     description_reasons,
     evaluate_review_policy,
     migration_coupled_paths,
@@ -904,7 +902,7 @@ def pull_request_review_policy_command(  # ruff: ignore[too-many-arguments,too-m
 
     The total includes Markdown and comments.
     Migration-only PRs and declared domain roots need one approval; an approval of
-    an earlier commit still counts.
+    an earlier commit still counts. PR size does not set an approval floor.
     Coupling other files requires a tracked migration_exception with reason,
     alternatives, and every coupled path, plus two human approvals on this head.
     Trusted promotion exemptions preserve their existing scope behavior.
@@ -952,7 +950,6 @@ def pull_request_review_policy_command(  # ruff: ignore[too-many-arguments,too-m
                 head=head,
                 generated_attribute=generated_attribute,
             )
-            counted_lines = size.counted_lines
             changed_paths = tuple(item.path for item in size.files)
             missing_sections = missing_required_body_sections(
                 without_bot_footer(provider.body),
@@ -960,7 +957,6 @@ def pull_request_review_policy_command(  # ruff: ignore[too-many-arguments,too-m
             )
         else:
             size = None
-            counted_lines = 0
             changed_paths = ()
             missing_sections = ()
         reviews = tuple(
@@ -968,20 +964,12 @@ def pull_request_review_policy_command(  # ruff: ignore[too-many-arguments,too-m
                 reviewer=item.reviewer,
                 state=item.state,
                 commit_sha=GitObjectId(item.commit_sha) if item.commit_sha is not None else None,
-                since_review=_since_review_evidence(
-                    resolved_root,
-                    item=item,
-                    base=base,
-                    head=head,
-                    generated_attribute=generated_attribute,
-                ),
                 allowlisted_bot=item.reviewer_is_bot,
             )
             for item in provider.latest_human_reviews
         )
         result = evaluate_review_policy(
             ReviewPolicyEvidence(
-                counted_lines=counted_lines,
                 changed_paths=changed_paths,
                 evaluated_head_sha=GitObjectId(provider.evaluated_head_sha),
                 current_head_sha=GitObjectId(provider.current_head_sha),
@@ -998,8 +986,6 @@ def pull_request_review_policy_command(  # ruff: ignore[too-many-arguments,too-m
                 ),
             ),
             ReviewPolicyConfig(
-                zero_review_below_lines=configured.zero_review_below_counted_lines,
-                one_review_maximum_lines=configured.two_reviews_above_counted_lines,
                 migration_roots=configured.migration_roots,
                 verified_activation=activation,
                 author_review_floor=1
@@ -1100,32 +1086,6 @@ def _candidate_migration_exception(
         candidate.pull_request.migration_exception
         if candidate is not None and candidate.pull_request is not None
         else None
-    )
-
-
-def _since_review_evidence(
-    root: Path,
-    *,
-    item: _ReviewPolicyReviewInput,
-    base: str,
-    head: str,
-    generated_attribute: str,
-) -> SinceReviewEvidence | None:
-    reviewed = item.commit_sha
-    if item.state is not ReviewState.APPROVED or reviewed is None or reviewed == head:
-        return None
-    size = analyze_size_since_review(
-        root,
-        reviewed=reviewed,
-        base=base,
-        head=head,
-        generated_attribute=generated_attribute,
-    )
-    if size is None:
-        return None
-    return SinceReviewEvidence(
-        counted_lines=size.counted_lines,
-        changed_paths=tuple(file.path for file in size.files),
     )
 
 
@@ -1283,8 +1243,6 @@ def _pull_request_review_policy_payload(  # ruff: ignore[too-many-arguments] - r
             outcome=CompletedOutcome.PASSED if merge_ready else CompletedOutcome.FINDINGS,
         ),
         "policy": {
-            "zero_review_below_counted_lines": configured.zero_review_below_counted_lines,
-            "two_reviews_above_counted_lines": configured.two_reviews_above_counted_lines,
             "migration_roots": list(configured.migration_roots),
             "required_checks": list(configured.required_checks),
             "accepted_check_conclusions": list(configured.accepted_check_conclusions),
@@ -1301,7 +1259,6 @@ def _pull_request_review_policy_payload(  # ruff: ignore[too-many-arguments] - r
         },
         "summary": {
             "merge_ready": merge_ready,
-            "tier": result.required_human_reviews,
             "required_human_reviews": result.required_human_reviews,
             "current_human_approvals": result.current_human_approvals,
             "current_allowlisted_bot_approvals": len(result.allowlisted_bot_approvers),
@@ -1335,9 +1292,6 @@ def _pull_request_review_policy_payload(  # ruff: ignore[too-many-arguments] - r
             {
                 "reviewer": review.reviewer,
                 "commit_sha": review.commit_sha,
-                "counted_lines_since_review": (
-                    review.since_review.counted_lines if review.since_review is not None else None
-                ),
                 "carried_forward": review.reviewer in result.carried_forward_reviewers,
                 "allowlisted_bot": review.allowlisted_bot,
             }

@@ -13,7 +13,6 @@ from repo_standards.core.review_policy import (
     ReviewPolicyEvidence,
     ReviewPolicyReason,
     ReviewState,
-    SinceReviewEvidence,
     evaluate_review_policy,
 )
 
@@ -31,7 +30,6 @@ EXCEPTION = MigrationCouplingException(
 
 def _evidence(*paths: str) -> ReviewPolicyEvidence:
     return ReviewPolicyEvidence(
-        counted_lines=1,
         changed_paths=paths,
         evaluated_head_sha=HEAD,
         current_head_sha=HEAD,
@@ -82,10 +80,7 @@ def test_code_example_format_blocks_the_native_review_policy(body: str) -> None:
     result = evaluate_review_policy(replace(_evidence("src/reader.py"), body=body))
 
     assert not result.merge_ready
-    assert result.reasons == (
-        ReviewPolicyReason.ZERO_REVIEW_THRESHOLD,
-        ReviewPolicyReason.BODY_CODE_EXAMPLE_INVALID,
-    )
+    assert result.reasons == (ReviewPolicyReason.BODY_CODE_EXAMPLE_INVALID,)
 
 
 def test_raw_budget_is_checked_before_markdown_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,10 +94,7 @@ def test_raw_budget_is_checked_before_markdown_parsing(monkeypatch: pytest.Monke
     result = evaluate_review_policy(replace(_evidence("src/reader.py"), body="x" * 2001))
 
     assert result.description is None
-    assert result.reasons == (
-        ReviewPolicyReason.ZERO_REVIEW_THRESHOLD,
-        ReviewPolicyReason.BODY_TOO_LONG,
-    )
+    assert result.reasons == (ReviewPolicyReason.BODY_TOO_LONG,)
 
 
 @pytest.mark.parametrize("value", [True, 0, -1, 10001, 500.0])
@@ -229,10 +221,7 @@ def test_complete_migration_exception_requires_no_other_gate_bypass() -> None:
 
 
 def test_carried_approval_cannot_authorize_migration_exception() -> None:
-    carried = replace(
-        _approval("bob", commit=OLD),
-        since_review=SinceReviewEvidence(1, ("src/reader.py",)),
-    )
+    carried = _approval("bob", commit=OLD)
     evidence = replace(
         _evidence(MIGRATION, *COUPLED),
         latest_human_reviews=(_approval("alice"), carried),

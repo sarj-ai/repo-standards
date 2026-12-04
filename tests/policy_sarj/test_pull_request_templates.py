@@ -29,8 +29,6 @@ components = []
 advisory_base_ref = "dev"
 
 [pull_request.review_policy]
-zero_review_below_counted_lines = 200
-two_reviews_above_counted_lines = 800
 migration_roots = []
 required_checks = ["ci"]
 required_body_sections = ["What & why", "One-way or two-way door", "Test evidence"]

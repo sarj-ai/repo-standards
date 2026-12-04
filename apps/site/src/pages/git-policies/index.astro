@@ -103,8 +103,9 @@ steps:
       <details class="disclosure">
         <summary>What Review Policy validates</summary>
         <p>This section is required by default, even when no other headings are configured. A repository can set <code>require_merge_risk = false</code> under <code>pull_request.review_policy</code> and omit <code>Merge Risk</code> from <code>required_body_sections</code> to make it optional. Other required headings, review and check requirements still apply. When required, missing, duplicate, malformed, or incomplete verdicts fail. CI validates format and runs no model.</p>
-        <p>The original Warp merge-risk instructions are vendored byte for byte with their license and pinned source checksum. Install a release containing this policy through the pinned Review Policy Action. Existing verified transition exemptions remain supported.</p>
+        <p>The original Warp merge-risk instructions are vendored byte for byte with their license and pinned source checksum.</p>
       </details>
+      <p>Since 8.25.0, <code>pull_request.review_policy</code> accepts and ignores the deprecated integer keys <code>zero_review_below_counted_lines</code> and <code>two_reviews_above_counted_lines</code>. The Review Policy Action also ignores <code>review-optional-enabled</code>.</p>
     </section>
 
     <section aria-labelledby="reviewable-pr-history">

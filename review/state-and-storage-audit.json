@@ -62,7 +62,7 @@
     {
       "machine": "Final policy admission",
       "previousRepresentation": "Passed boolean and optional operational reason",
-      "authoritativeReplacement": "Accepted, policy rejected, or operational rejection requiring its closed reason; accepted tier evidence must be an exact integer"
+      "authoritativeReplacement": "The pinned policy CLI exit status and receipt determine readiness"
     },
     {
       "machine": "Comparison base",
@@ -176,7 +176,7 @@
     "analysis": "RepositoryAnalysisRequest uses selection=RatchetAnalysis(baseline_path, include_warnings=...) or UnratchetedAnalysis(). The default remains strict.",
     "valueTypes": "ExecutionIssue, JSON value types and command outcomes are defined in repo_standards.core.outcome, a dependency-free module used by metadata probes.",
     "outcomes": "Match the concrete commit repair, commit-history, checkout, diagnostic-provenance and release-plan variants before reading their required data.",
-    "wireContract": "CLI commands and flags retain their established interfaces. Documentation failures now correctly emit conclusion=findings; incomplete doctor receipts preserve inspection issues. Accepted review policy requires valid integer tier evidence."
+    "wireContract": "CLI commands and flags retain their established interfaces. Documentation failures now correctly emit conclusion=findings; incomplete doctor receipts preserve inspection issues."
   },
   "qualification": "Full local checks plus exact-head CI, immutable publication and deployed reference verification are required; this inventory is not qualification evidence."
 }

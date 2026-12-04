@@ -14,7 +14,6 @@ from repo_standards.pull_request import (
     ReviewPolicyReason,
     ReviewPolicyResult,
     ReviewState,
-    SinceReviewEvidence,
     evaluate_review_policy,
 )
 
@@ -34,7 +33,6 @@ PLATFORM_POLICY = ReviewPolicyConfig(migration_roots=MIGRATION_ROOTS)
 
 def _evidence(  # ruff: ignore[too-many-arguments] - evidence dimensions are independently varied
     *,
-    counted_lines: int = 0,
     changed_paths: tuple[str, ...] = ("README.md",),
     current_head_sha: GitObjectId | None = HEAD,
     required_checks: tuple[RequiredCheckEvidence, ...] | None = PASSING_CHECKS,
@@ -43,7 +41,6 @@ def _evidence(  # ruff: ignore[too-many-arguments] - evidence dimensions are ind
     author_is_bot: bool = False,
 ) -> ReviewPolicyEvidence:
     return ReviewPolicyEvidence(
-        counted_lines=counted_lines,
         changed_paths=changed_paths,
         evaluated_head_sha=HEAD,
         current_head_sha=current_head_sha,
@@ -52,18 +49,6 @@ def _evidence(  # ruff: ignore[too-many-arguments] - evidence dimensions are ind
         threads_resolved=threads_resolved,
         author_is_bot=author_is_bot,
     )
-
-
-@pytest.mark.parametrize("lines", [0.5, float("nan"), float("inf")])
-def test_fractional_or_nonfinite_line_counts_are_rejected(lines: float) -> None:
-    with pytest.raises(ValueError, match="integer"):
-        _evidence(counted_lines=lines)  # pyright: ignore[reportArgumentType] -- exercise runtime refusal of non-integer input.
-    with pytest.raises(ValueError, match="integer"):
-        SinceReviewEvidence(counted_lines=lines, changed_paths=())  # pyright: ignore[reportArgumentType] -- exercise runtime refusal of non-integer input.
-    with pytest.raises(ValueError, match="integer"):
-        ReviewPolicyConfig(zero_review_below_lines=lines)  # pyright: ignore[reportArgumentType] -- exercise runtime refusal of non-integer input.
-    with pytest.raises(ValueError, match="one-review maximum"):
-        ReviewPolicyConfig(one_review_maximum_lines=lines)  # pyright: ignore[reportArgumentType] -- exercise runtime refusal of non-integer input.
 
 
 @pytest.mark.parametrize("floor", [True, 1.0])
@@ -85,8 +70,6 @@ def test_review_paths_must_be_canonical_before_migration_matching(path: str) -> 
     with pytest.raises(ValueError, match="normalized"):
         _evidence(changed_paths=(path,))
     with pytest.raises(ValueError, match="normalized"):
-        SinceReviewEvidence(counted_lines=0, changed_paths=(path,))
-    with pytest.raises(ValueError, match="normalized"):
         ReviewPolicyConfig(migration_roots=(path,))
 
 
@@ -102,11 +85,10 @@ def _approval(
     reviewer: str = "reviewer",
     *,
     commit_sha: GitObjectId | None = HEAD,
-    since_review: SinceReviewEvidence | None = None,
     allowlisted_bot: bool = False,
 ) -> HumanReviewEvidence:
     return HumanReviewEvidence(
-        reviewer, ReviewState.APPROVED, commit_sha, since_review, allowlisted_bot=allowlisted_bot
+        reviewer, ReviewState.APPROVED, commit_sha, allowlisted_bot=allowlisted_bot
     )
 
 
@@ -115,39 +97,9 @@ def _bot_approval(reviewer: str = "bulbul-review[bot]") -> HumanReviewEvidence:
 
 
 def _earlier_approval(
-    lines: int,
-    paths: tuple[str, ...] = ("README.md",),
-    reviewer: str = "reviewer",
-    *,
-    allowlisted_bot: bool = False,
+    reviewer: str = "reviewer", *, allowlisted_bot: bool = False
 ) -> HumanReviewEvidence:
-    return _approval(
-        reviewer,
-        commit_sha=OTHER_HEAD,
-        since_review=SinceReviewEvidence(counted_lines=lines, changed_paths=paths),
-        allowlisted_bot=allowlisted_bot,
-    )
-
-
-@pytest.mark.parametrize(
-    ("lines", "required", "reason"),
-    [
-        (0, 0, ReviewPolicyReason.ZERO_REVIEW_THRESHOLD),
-        (199, 0, ReviewPolicyReason.ZERO_REVIEW_THRESHOLD),
-        (200, 1, ReviewPolicyReason.ONE_REVIEW_THRESHOLD),
-        (800, 1, ReviewPolicyReason.ONE_REVIEW_THRESHOLD),
-        (801, 2, ReviewPolicyReason.TWO_REVIEW_THRESHOLD),
-    ],
-)
-def test_exact_line_thresholds(lines: int, required: int, reason: ReviewPolicyReason) -> None:
-    reviews = tuple(_approval(str(index)) for index in range(required))
-
-    result = evaluate_review_policy(_evidence(counted_lines=lines, latest_human_reviews=reviews))
-
-    assert result.required_human_reviews == required
-    assert result.current_human_approvals == required
-    assert result.merge_ready
-    assert result.reasons[0] is reason
+    return _approval(reviewer, commit_sha=OTHER_HEAD, allowlisted_bot=allowlisted_bot)
 
 
 @pytest.mark.parametrize(
@@ -170,21 +122,6 @@ def test_migration_roots_raise_zero_review_change_to_one(path: str) -> None:
     assert result.touches_migration
     assert result.merge_ready
     assert ReviewPolicyReason.MIGRATION_REVIEW_FLOOR in result.reasons
-
-
-def test_migration_floor_does_not_lower_or_raise_larger_thresholds() -> None:
-    path = "products/platform/datastores/postgres/migrations/0001.sql"
-    result = evaluate_review_policy(
-        _evidence(
-            counted_lines=801,
-            changed_paths=(path,),
-            latest_human_reviews=(_approval("one"), _approval("two")),
-        ),
-        PLATFORM_POLICY,
-    )
-
-    assert result.required_human_reviews == 2
-    assert ReviewPolicyReason.MIGRATION_REVIEW_FLOOR not in result.reasons
 
 
 def test_migration_root_requires_a_path_boundary() -> None:
@@ -285,41 +222,13 @@ def test_review_evidence_fails_closed(
     assert reason in result.reasons
 
 
-@pytest.mark.parametrize(
-    "since_review",
-    [
-        SinceReviewEvidence(counted_lines=0, changed_paths=("README.md",)),
-        SinceReviewEvidence(counted_lines=5_000, changed_paths=("README.md",)),
-        SinceReviewEvidence(
-            counted_lines=1,
-            changed_paths=("products/platform/datastores/postgres/migrations/0002.sql",),
-        ),
-        SinceReviewEvidence(counted_lines=1, changed_paths=("domain/model.py",)),
-        None,
-    ],
-)
-def test_earlier_approval_counts_whatever_changed_since(
-    since_review: SinceReviewEvidence | None,
-) -> None:
-    review = _approval(commit_sha=OTHER_HEAD, since_review=since_review)
-
-    result = evaluate_review_policy(
-        _evidence(counted_lines=500, latest_human_reviews=(review,)), PLATFORM_POLICY
-    )
-
-    assert result.current_human_approvals == 1
-    assert result.merge_ready
-    assert result.carried_forward_reviewers == ("reviewer",)
-    assert ReviewPolicyReason.APPROVAL_CARRIED_FORWARD in result.reasons
-
-
 def test_earlier_approval_meets_migration_review_floor() -> None:
     migration = "products/platform/datastores/postgres/migrations/0001.sql"
 
     result = evaluate_review_policy(
         _evidence(
             changed_paths=(migration,),
-            latest_human_reviews=(_earlier_approval(1, (migration,)),),
+            latest_human_reviews=(_earlier_approval(),),
         ),
         PLATFORM_POLICY,
     )
@@ -334,7 +243,7 @@ def test_migration_review_floor_accepts_any_counted_approval() -> None:
     result = evaluate_review_policy(
         _evidence(
             changed_paths=(migration,),
-            latest_human_reviews=(_earlier_approval(1, (migration,), "early"), _bot_approval()),
+            latest_human_reviews=(_earlier_approval("early"), _bot_approval()),
         ),
         PLATFORM_POLICY,
     )
@@ -344,12 +253,12 @@ def test_migration_review_floor_accepts_any_counted_approval() -> None:
     assert result.allowlisted_bot_approvers == ("bulbul-review[bot]",)
 
 
-def test_carried_and_exact_approvals_together_meet_two_review_tier() -> None:
+def test_carried_and_exact_approvals_together_meet_two_review_floor() -> None:
     result = evaluate_review_policy(
         _evidence(
-            counted_lines=801,
-            latest_human_reviews=(_earlier_approval(5, reviewer="early"), _approval("late")),
-        )
+            latest_human_reviews=(_earlier_approval("early"), _approval("late")),
+        ),
+        ReviewPolicyConfig(author_review_floor=2),
     )
 
     assert result.current_human_approvals == 2
@@ -360,9 +269,8 @@ def test_carried_and_exact_approvals_together_meet_two_review_tier() -> None:
 def test_head_mismatch_never_carries_an_approval_forward() -> None:
     result = evaluate_review_policy(
         _evidence(
-            counted_lines=500,
             current_head_sha=OTHER_HEAD,
-            latest_human_reviews=(_earlier_approval(0),),
+            latest_human_reviews=(_earlier_approval(),),
         )
     )
 
@@ -372,11 +280,11 @@ def test_head_mismatch_never_carries_an_approval_forward() -> None:
 
 def test_carried_approval_does_not_clear_a_change_request() -> None:
     reviews = (
-        _earlier_approval(0, reviewer="early"),
+        _earlier_approval("early"),
         HumanReviewEvidence("blocker", ReviewState.CHANGES_REQUESTED, OTHER_HEAD),
     )
 
-    result = evaluate_review_policy(_evidence(counted_lines=500, latest_human_reviews=reviews))
+    result = evaluate_review_policy(_evidence(latest_human_reviews=reviews))
 
     assert result.current_human_approvals == 1
     assert not result.merge_ready
@@ -385,7 +293,8 @@ def test_carried_approval_does_not_clear_a_change_request() -> None:
 
 def test_insufficient_exact_head_approvals_fail_closed() -> None:
     result = evaluate_review_policy(
-        _evidence(counted_lines=801, latest_human_reviews=(_approval(),))
+        _evidence(latest_human_reviews=(_approval(),)),
+        ReviewPolicyConfig(author_review_floor=2),
     )
 
     assert result.current_human_approvals == 1
@@ -393,9 +302,10 @@ def test_insufficient_exact_head_approvals_fail_closed() -> None:
     assert ReviewPolicyReason.APPROVALS_MISSING in result.reasons
 
 
-def test_allowlisted_bot_approval_meets_one_review_tier() -> None:
+def test_allowlisted_bot_approval_meets_one_review_floor() -> None:
     result = evaluate_review_policy(
-        _evidence(counted_lines=500, latest_human_reviews=(_bot_approval(),))
+        _evidence(latest_human_reviews=(_bot_approval(),)),
+        ReviewPolicyConfig(author_review_floor=1),
     )
 
     assert result.merge_ready
@@ -405,7 +315,8 @@ def test_allowlisted_bot_approval_meets_one_review_tier() -> None:
 
 def test_allowlisted_bot_approval_never_counts_on_bot_authored_pull_request() -> None:
     result = evaluate_review_policy(
-        _evidence(counted_lines=500, latest_human_reviews=(_bot_approval(),), author_is_bot=True)
+        _evidence(latest_human_reviews=(_bot_approval(),), author_is_bot=True),
+        ReviewPolicyConfig(author_review_floor=1),
     )
 
     assert not result.merge_ready
@@ -417,7 +328,9 @@ def test_allowlisted_bot_approval_never_counts_on_bot_authored_pull_request() ->
 def test_only_one_allowlisted_bot_approval_counts() -> None:
     reviews = (_bot_approval("first[bot]"), _bot_approval("second[bot]"))
 
-    result = evaluate_review_policy(_evidence(counted_lines=801, latest_human_reviews=reviews))
+    result = evaluate_review_policy(
+        _evidence(latest_human_reviews=reviews), ReviewPolicyConfig(author_review_floor=2)
+    )
 
     assert not result.merge_ready
     assert result.allowlisted_bot_approvers == ("first[bot]",)
@@ -426,12 +339,14 @@ def test_only_one_allowlisted_bot_approval_counts() -> None:
 
 
 @pytest.mark.parametrize(("human_approvals", "merge_ready"), [(0, False), (1, True)])
-def test_two_review_tier_needs_a_human_beside_a_allowlisted_bot(
+def test_two_review_floor_needs_a_human_beside_an_allowlisted_bot(
     *, human_approvals: int, merge_ready: bool
 ) -> None:
     reviews = (_bot_approval(), *(_approval(f"human-{index}") for index in range(human_approvals)))
 
-    result = evaluate_review_policy(_evidence(counted_lines=801, latest_human_reviews=reviews))
+    result = evaluate_review_policy(
+        _evidence(latest_human_reviews=reviews), ReviewPolicyConfig(author_review_floor=2)
+    )
 
     assert result.required_human_reviews == 2
     assert result.merge_ready is merge_ready
@@ -440,13 +355,10 @@ def test_two_review_tier_needs_a_human_beside_a_allowlisted_bot(
     assert (ReviewPolicyReason.APPROVALS_MISSING in result.reasons) is not merge_ready
 
 
-@pytest.mark.parametrize("lines_since_review", [5, 801])
-def test_earlier_allowlisted_bot_approval_follows_human_carry_forward_rules(
-    *, lines_since_review: int
-) -> None:
+def test_earlier_allowlisted_bot_approval_follows_human_carry_forward_rules() -> None:
     def evaluate(*, allowlisted_bot: bool) -> ReviewPolicyResult:
-        review = _earlier_approval(lines_since_review, allowlisted_bot=allowlisted_bot)
-        return evaluate_review_policy(_evidence(counted_lines=500, latest_human_reviews=(review,)))
+        review = _earlier_approval(allowlisted_bot=allowlisted_bot)
+        return evaluate_review_policy(_evidence(latest_human_reviews=(review,)))
 
     human = evaluate(allowlisted_bot=False)
     bot = evaluate(allowlisted_bot=True)
@@ -466,7 +378,7 @@ def test_allowlisted_bot_change_request_blocks_like_a_human_one() -> None:
         ),
     )
 
-    result = evaluate_review_policy(_evidence(counted_lines=500, latest_human_reviews=reviews))
+    result = evaluate_review_policy(_evidence(latest_human_reviews=reviews))
 
     assert not result.merge_ready
     assert ReviewPolicyReason.CHANGES_REQUESTED in result.reasons
@@ -523,7 +435,7 @@ def test_thread_evidence_is_ignored_when_resolution_is_not_required(
     assert ReviewPolicyReason.THREADS_UNRESOLVED not in result.reasons
 
 
-def test_zero_review_lane_still_blocks_a_change_request() -> None:
+def test_change_request_blocks_without_an_approval_floor() -> None:
     review = HumanReviewEvidence("reviewer", ReviewState.CHANGES_REQUESTED, HEAD)
 
     result = evaluate_review_policy(_evidence(latest_human_reviews=(review,)))
@@ -536,7 +448,6 @@ def test_zero_review_lane_still_blocks_a_change_request() -> None:
 def test_missing_evidence_accumulates_stable_reason_codes() -> None:
     result = evaluate_review_policy(
         _evidence(
-            counted_lines=200,
             current_head_sha=None,
             required_checks=None,
             latest_human_reviews=None,
@@ -545,7 +456,6 @@ def test_missing_evidence_accumulates_stable_reason_codes() -> None:
     )
 
     assert result.reasons == (
-        ReviewPolicyReason.ONE_REVIEW_THRESHOLD,
         ReviewPolicyReason.HEAD_EVIDENCE_MISSING,
         ReviewPolicyReason.CHECK_EVIDENCE_MISSING,
         ReviewPolicyReason.REVIEW_EVIDENCE_MISSING,
@@ -559,14 +469,12 @@ def test_evidence_and_result_are_frozen() -> None:
     result = evaluate_review_policy(evidence)
 
     with pytest.raises(FrozenInstanceError):
-        evidence.counted_lines = 1  # pyright: ignore[reportAttributeAccessIssue] -- exercise runtime refusal to mutate frozen evidence.
+        evidence.changed_paths = ()  # pyright: ignore[reportAttributeAccessIssue] -- exercise runtime refusal to mutate frozen evidence.
     with pytest.raises(FrozenInstanceError):
         result.merge_ready = False  # pyright: ignore[reportAttributeAccessIssue] -- exercise runtime refusal to mutate a frozen result.
 
 
 def test_invalid_scalar_and_path_inputs_are_rejected() -> None:
-    with pytest.raises(ValueError, match="non-negative"):
-        _evidence(counted_lines=-1)
     with pytest.raises(ValueError, match="normalized"):
         _evidence(changed_paths=("/absolute",))
     with pytest.raises(ValueError, match="unique"):
@@ -579,22 +487,15 @@ def test_invalid_scalar_and_path_inputs_are_rejected() -> None:
         _evidence(current_head_sha=GitObjectId("short"))
     with pytest.raises(ValueError, match="object ID"):
         HumanReviewEvidence("reviewer", ReviewState.APPROVED, GitObjectId("short"))
-    with pytest.raises(ValueError, match="since review"):
-        SinceReviewEvidence(counted_lines=-1, changed_paths=())
-    with pytest.raises(ValueError, match="since review"):
-        SinceReviewEvidence(counted_lines=0, changed_paths=("/absolute",))
 
 
-def test_thresholds_and_migration_floor_are_configurable() -> None:
+def test_migration_floor_is_configurable() -> None:
     policy = ReviewPolicyConfig(
-        zero_review_below_lines=10,
-        one_review_maximum_lines=20,
         migration_review_floor=2,
         migration_roots=("db/migrations",),
     )
     result = evaluate_review_policy(
         _evidence(
-            counted_lines=1,
             changed_paths=("db/migrations/001.sql",),
             latest_human_reviews=(_approval("one"), _approval("two")),
         ),
@@ -606,10 +507,6 @@ def test_thresholds_and_migration_floor_are_configurable() -> None:
 
 
 def test_invalid_policy_is_rejected() -> None:
-    with pytest.raises(ValueError, match="positive"):
-        ReviewPolicyConfig(zero_review_below_lines=0)
-    with pytest.raises(ValueError, match="one-review maximum"):
-        ReviewPolicyConfig(zero_review_below_lines=200, one_review_maximum_lines=199)
     with pytest.raises(ValueError, match="accepted check conclusions"):
         ReviewPolicyConfig(accepted_check_conclusions=frozenset())
     with pytest.raises(ValueError, match="accepted check conclusions"):
