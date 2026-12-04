@@ -20,6 +20,7 @@ from repo_standards.core.models import (
     MakefileComparison,
     MakefileMetric,
     MigrationComparison,
+    ScriptReferenceEvidence,
     TrackedFileEvidence,
     TrackedText,
 )
@@ -48,6 +49,11 @@ from repo_standards.policy_sarj.migrations import (
     is_non_consolidatable_migration,
     migration_roots,
     protected_roots,
+)
+from repo_standards.policy_sarj.scripts import (
+    UNREFERENCED_SCRIPT_RULE_ID,
+    is_script_candidate,
+    is_script_referrer,
 )
 
 
@@ -466,4 +472,36 @@ def with_rule_inputs(
     snapshot = with_documentation_comparison(
         root, snapshot, enabled_rules=enabled_rules, base_revision=base_revision
     )
-    return with_tracked_texts(root, snapshot, enabled_rules=enabled_rules)
+    snapshot = with_tracked_texts(root, snapshot, enabled_rules=enabled_rules)
+    if any(item.rule_id == UNREFERENCED_SCRIPT_RULE_ID for item in enabled_rules):
+        return _with_script_references(root, snapshot)
+    return snapshot
+
+
+def _with_script_references(root: Path, snapshot: RepositorySnapshot) -> RepositorySnapshot:
+    provenance = snapshot.provenance
+    if provenance.mode == "worktree":
+        ConfigurationError.fail("Script references require an exact Git tree or index")
+    identity = GitIdentity(provenance.source_revision, provenance.tree_digest, provenance.mode)
+    paths = tuple(item.path for item in snapshot.inspection.tracked_files)
+    candidates = tuple(path for path in paths if is_script_candidate(path))
+    generated = attribute_paths(
+        root,
+        source="--cached" if identity.mode == "git-index" else f"--source={identity.tree_digest}",
+        paths=candidates,
+        attribute="linguist-generated",
+        values=frozenset({b"set", b"true"}),
+    )
+    candidates = tuple(path for path in candidates if path not in generated)
+    if not candidates:
+        return snapshot
+    referrers = tuple(path for path in paths if is_script_referrer(path))
+    texts = tuple(
+        TrackedText(blob.path, blob.content.decode("utf-8", errors="replace"))
+        for start in range(0, len(referrers), _BLOB_BATCH)
+        for blob in read_tracked_blob_contents(
+            root, referrers[start : start + _BLOB_BATCH], identity=identity
+        )
+        if b"\0" not in blob.content
+    )
+    return replace(snapshot, script_references=ScriptReferenceEvidence(candidates, texts))

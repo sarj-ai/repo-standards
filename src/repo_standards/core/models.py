@@ -564,6 +564,12 @@ class TrackedText:
 
 
 @dataclass(frozen=True, slots=True)
+class ScriptReferenceEvidence:
+    candidates: tuple[str, ...]
+    referrers: tuple[TrackedText, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RepositorySnapshot:
     manifest: Manifest
     baseline: Baseline | None
@@ -574,6 +580,7 @@ class RepositorySnapshot:
     migration_comparison: MigrationComparison | None = None
     documentation_comparison: DocumentationComparison | None = None
     tracked_texts: tuple[TrackedText, ...] = ()
+    script_references: ScriptReferenceEvidence | None = None
 
 
 @runtime_checkable

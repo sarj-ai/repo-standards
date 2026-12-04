@@ -57,6 +57,7 @@ from .pull_request_templates import (
     PULL_REQUEST_TEMPLATE_SECTIONS_RULE_ID,
     pull_request_template_diagnostics,
 )
+from .scripts import UNREFERENCED_SCRIPT_RULE_ID, unreferenced_script_diagnostics
 from .spec import (
     PATH_TEMPLATES,
     PROFILE_ID,
@@ -226,6 +227,30 @@ def _tracked_files_example(*paths: str, manifest: str | None = None) -> str:
 
 
 RULES = (
+    Rule(
+        rule_id=UNREFERENCED_SCRIPT_RULE_ID,
+        version=1,
+        default_severity="warning",
+        title="Keep tracked scripts connected to a caller",
+        description=(
+            "Scripts under scripts, bin, tools or hack need a tracked caller. "
+            "Paths, imports and Markdown mentions count. Tests, fixtures and generated "
+            "files are excluded as candidates. A script cannot establish its own use."
+        ),
+        why="Scripts with no caller accumulate and can outlive the workflows they served.",
+        fix="Remove the unused script, link it from its runbook or record a dated exception.",
+        taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
+        examples=(
+            _example(
+                example_id="sarj-unreferenced-script",
+                title="A runbook names a manual script",
+                language="json",
+                before='{"tracked":["scripts/run.py"],"readme":"Run the release check."}',
+                after='{"tracked":["scripts/run.py"],"readme":"Run scripts/run.py."}',
+                expected_severity="warning",
+            ),
+        ),
+    ),
     Rule(
         rule_id=MODULE_CLUSTER_RULE_ID,
         version=1,
@@ -1159,6 +1184,7 @@ _RULE_CLASSIFICATION: Mapping[RuleId, RuleClassification] = MappingProxyType(
         UNTYPED_JAVASCRIPT_RULE_ID: RuleClassification.JUDGMENT,
         UNDECLARED_IMAGES_RULE_ID: RuleClassification.OBJECTIVE,
         CROSS_PACKAGE_DUPLICATES_RULE_ID: RuleClassification.JUDGMENT,
+        UNREFERENCED_SCRIPT_RULE_ID: RuleClassification.JUDGMENT,
         RuleId("repository/artifacts/terraform-examples"): RuleClassification.OBJECTIVE,
         RuleId("repository/artifacts/schema-derived-config-examples"): RuleClassification.JUDGMENT,
         RuleId("repository/artifacts/unmanaged-lint-baselines"): RuleClassification.JUDGMENT,
@@ -1186,6 +1212,7 @@ _RULE_PRECEDENCE: Mapping[RuleId, int] = MappingProxyType(
         UNTYPED_JAVASCRIPT_RULE_ID: 49,
         UNDECLARED_IMAGES_RULE_ID: 54,
         CROSS_PACKAGE_DUPLICATES_RULE_ID: 65,
+        UNREFERENCED_SCRIPT_RULE_ID: 66,
         RuleId("repository/artifacts/terraform-examples"): 40,
         RuleId("repository/artifacts/schema-derived-config-examples"): 44,
         RuleId("repository/artifacts/unmanaged-lint-baselines"): 64,
@@ -1228,6 +1255,7 @@ _RULE_EVIDENCE: Mapping[RuleId, Literal["declared", "verified", "external"]] = M
 
 _RULE_UPSTREAM: Mapping[RuleId, tuple[str, ...]] = MappingProxyType(
     {
+        UNREFERENCED_SCRIPT_RULE_ID: ("Git tracked-tree inventory", "tracked reference graph"),
         UNDECLARED_IMAGES_RULE_ID: ("Git tracked-tree inventory", "repository image declarations"),
         MODULE_CLUSTER_RULE_ID: (
             "Git tracked-tree inventory",
@@ -1259,7 +1287,7 @@ RULE_GOVERNANCE = tuple(
 POLICY_SPEC = PolicySpec(
     schema_version=2,
     policy_id=PolicyId("sarj"),
-    policy_version=56,
+    policy_version=57,
     profile_id=PROFILE_ID,
     title="Sarj repository standard",
     component_kinds=tuple(kind.value for kind in ComponentKind),
@@ -2119,6 +2147,7 @@ class SarjPolicy:
             MAKEFILE_GROWTH_RULE_ID,
             _SCRIPT_TEST_DIRECTORIES_RULE_ID,
             CROSS_PACKAGE_DUPLICATES_RULE_ID,
+            UNREFERENCED_SCRIPT_RULE_ID,
         }
         diagnostics = _repository_artifact_diagnostics(snapshot) if enabled - separate_rules else ()
         diagnostics += _documentation_diagnostics(snapshot, enabled)
@@ -2132,6 +2161,7 @@ class SarjPolicy:
             (MODULE_LAYOUT_RULE_ID, module_layout_diagnostics),
             (_SCRIPT_TEST_DIRECTORIES_RULE_ID, _script_test_directory_diagnostics),
             (CROSS_PACKAGE_DUPLICATES_RULE_ID, _cross_package_duplicate_diagnostics),
+            (UNREFERENCED_SCRIPT_RULE_ID, unreferenced_script_diagnostics),
         ):
             if rule_id in enabled:
                 diagnostics += evaluate(snapshot, rule=_rule(rule_id))

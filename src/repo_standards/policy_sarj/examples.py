@@ -26,6 +26,7 @@ from repo_standards.core.models import (
     RepositoryInspection,
     RepositorySnapshot,
     RuleId,
+    ScriptReferenceEvidence,
     TrackedFileEvidence,
     TrackedText,
 )
@@ -46,6 +47,7 @@ from .makefiles import MAKEFILE_GROWTH_RULE_ID
 from .migrations import MIGRATION_CONSOLIDATION_RULE_ID, migration_roots
 from .policy import CROSS_PACKAGE_DUPLICATES_RULE_ID, RULES, SarjPolicy
 from .pull_request_templates import PULL_REQUEST_TEMPLATE_SECTIONS_RULE_ID
+from .scripts import UNREFERENCED_SCRIPT_RULE_ID, is_script_candidate
 from .terraform import MODULE_CLUSTER_RULE_ID, MODULE_LAYOUT_RULE_ID
 
 
@@ -133,6 +135,7 @@ def run_rule_example(fixture_id: FixtureId, source: str) -> tuple[RuleId, ...]:
         GENERATED_DOCUMENTATION_RULE_ID,
         LOCAL_LINKS_RULE_ID,
         MAKE_TARGETS_RULE_ID,
+        UNREFERENCED_SCRIPT_RULE_ID,
     }:
         return _run_documentation_example(case.rule_id, source)
     if case.rule_id == MIGRATION_CONSOLIDATION_RULE_ID:
@@ -141,7 +144,7 @@ def run_rule_example(fixture_id: FixtureId, source: str) -> tuple[RuleId, ...]:
         return _run_snapshot(
             context.head,
             manifest=manifest,
-            comparison=MigrationComparison(
+            evidence=MigrationComparison(
                 roots=migration_roots(manifest, (*context.base, *context.head)),
                 base_files=tuple(TrackedFileEvidence(path, "f" * 40) for path in context.base),
                 head_files=tuple(TrackedFileEvidence(path, "a" * 40) for path in context.head),
@@ -165,11 +168,8 @@ def run_rule_example(fixture_id: FixtureId, source: str) -> tuple[RuleId, ...]:
 
 
 def _run_documentation_example(rule_id: RuleId, source: str) -> tuple[RuleId, ...]:
-    if rule_id == LOCAL_LINKS_RULE_ID:
-        context = _LocalLinksExampleSource.model_validate_json(source)
-        return _run_snapshot(
-            ("README.md", *context.tracked), pages=(TrackedText("README.md", context.readme),)
-        )
+    if rule_id in {LOCAL_LINKS_RULE_ID, UNREFERENCED_SCRIPT_RULE_ID}:
+        return _run_readme_example(rule_id, source)
     if rule_id == MAKE_TARGETS_RULE_ID:
         make = _MakeTargetsExampleSource.model_validate_json(source)
         pages = (TrackedText("Makefile", make.makefile), TrackedText("README.md", make.readme))
@@ -178,7 +178,7 @@ def _run_documentation_example(rule_id: RuleId, source: str) -> tuple[RuleId, ..
         added_words = _WordGrowthExampleSource.model_validate_json(source).added_words
         return _run_snapshot(
             ("README.md",),
-            comparison=DocumentationComparison(
+            evidence=DocumentationComparison(
                 maximum_added_pages=0,
                 added_pages=(),
                 maximum_added_words=DEFAULT_MAXIMUM_ADDED_WORDS,
@@ -189,7 +189,7 @@ def _run_documentation_example(rule_id: RuleId, source: str) -> tuple[RuleId, ..
         changed = _MarkdownOnlyExampleSource.model_validate_json(source).changed
         return _run_snapshot(
             ("docs/api.md", "openapi.json"),
-            comparison=DocumentationComparison(
+            evidence=DocumentationComparison(
                 maximum_added_pages=0, added_pages=(), changed_paths=changed
             ),
             manifest=Manifest(
@@ -208,14 +208,14 @@ def _run_documentation_example(rule_id: RuleId, source: str) -> tuple[RuleId, ..
         )
         return _run_snapshot(
             changed,
-            comparison=DocumentationComparison(
+            evidence=DocumentationComparison(
                 maximum_added_pages=0, added_pages=(), markdown_only_paths=paths
             ),
         )
     context = _PathComparisonExampleSource.model_validate_json(source)
     return _run_snapshot(
         context.head,
-        comparison=DocumentationComparison(
+        evidence=DocumentationComparison(
             maximum_added_pages=0,
             added_pages=tuple(
                 sorted(
@@ -230,6 +230,16 @@ def _run_documentation_example(rule_id: RuleId, source: str) -> tuple[RuleId, ..
 
 def _run_repository_path(source: str) -> tuple[RuleId, ...]:
     return _run_snapshot((source.strip(),))
+
+
+def _run_readme_example(rule_id: RuleId, source: str) -> tuple[RuleId, ...]:
+    context = _LocalLinksExampleSource.model_validate_json(source)
+    pages = (TrackedText("README.md", context.readme),)
+    evidence = None
+    if rule_id == UNREFERENCED_SCRIPT_RULE_ID:
+        candidates = tuple(path for path in context.tracked if is_script_candidate(path))
+        evidence = ScriptReferenceEvidence(candidates, pages)
+    return _run_snapshot(("README.md", *context.tracked), pages=pages, evidence=evidence)
 
 
 def _run_makefile_comparison(source: str) -> tuple[RuleId, ...]:
@@ -248,7 +258,7 @@ def _run_makefile_comparison(source: str) -> tuple[RuleId, ...]:
         ),
         as_of=None,
     )
-    return _run_snapshot(tuple(sorted(context.head)), comparison=comparison)
+    return _run_snapshot(tuple(sorted(context.head)), evidence=comparison)
 
 
 def _run_pull_request_template(source: str) -> tuple[RuleId, ...]:
@@ -279,7 +289,13 @@ def _run_pull_request_template(source: str) -> tuple[RuleId, ...]:
 def _run_snapshot(
     paths: tuple[str, ...],
     *,
-    comparison: MakefileComparison | MigrationComparison | DocumentationComparison | None = None,
+    evidence: (
+        MakefileComparison
+        | MigrationComparison
+        | DocumentationComparison
+        | ScriptReferenceEvidence
+        | None
+    ) = None,
     manifest: Manifest | None = None,
     templates: tuple[PullRequestTemplate, ...] = (),
     pages: tuple[TrackedText, ...] = (),
@@ -314,13 +330,14 @@ def _run_snapshot(
             manifest_object_id=GitObjectId("d" * 40),
             manifest_digest="e" * 64,
         ),
-        makefile_comparison=comparison if isinstance(comparison, MakefileComparison) else None,
-        documentation_comparison=comparison
-        if isinstance(comparison, DocumentationComparison)
+        makefile_comparison=evidence if isinstance(evidence, MakefileComparison) else None,
+        documentation_comparison=evidence
+        if isinstance(evidence, DocumentationComparison)
         else None,
         pull_request_templates=templates,
         tracked_texts=pages,
-        migration_comparison=comparison if isinstance(comparison, MigrationComparison) else None,
+        script_references=evidence if isinstance(evidence, ScriptReferenceEvidence) else None,
+        migration_comparison=evidence if isinstance(evidence, MigrationComparison) else None,
     )
     diagnostics = SarjPolicy.evaluate_repository(snapshot)
     return tuple(sorted((item.rule_id for item in diagnostics), key=str))

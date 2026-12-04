@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 from typing import TYPE_CHECKING
 
 import pytest
 
 from repo_standards.core.canonical import semantic_fingerprint
+from repo_standards.core.engine import apply_exceptions
 from repo_standards.core.models import (
     Component,
     ComponentId,
     DocumentationConfig,
+    ExceptionRecord,
     GitObjectId,
     InputProvenance,
     Manifest,
@@ -19,7 +22,9 @@ from repo_standards.core.models import (
     RepositorySnapshot,
     RuleDefinition,
     RuleId,
+    ScriptReferenceEvidence,
     TrackedFileEvidence,
+    TrackedText,
     WorkspaceEvidence,
 )
 from repo_standards.policy_sarj import SarjPolicy, policy as sarj_policy
@@ -34,6 +39,81 @@ _PACKAGE_TEST = "tests/test_inputs.py"
 _PYTHON_PACKAGE = ("python", "input-library")
 _NPM_PACKAGE = ("npm", "@example/input-library")
 _SCRIPT_TEST_DIRECTORIES = RuleId("repository/artifacts/script-test-directories")
+_UNREFERENCED_SCRIPT = frozenset({RuleId("repository/artifacts/unreferenced-script")})
+
+
+@pytest.mark.parametrize(
+    ("path", "referrer", "content"),
+    [
+        ("scripts/run report.py", "docs/run.md", "Run `scripts/run report.py`."),
+        ("app/scripts/run.py", "app/ci/run.sh", 'python "$(dirname "$0")/../scripts/run.py"'),
+        ("app/scripts/run.py", "Makefile", "python run.py"),
+        ("scripts/run.py", "entry.sh", "python -m scripts.run"),
+        ("scripts/run.ts", "src/main.ts", 'import "../scripts/run.js";'),
+    ],
+)
+def test_unreferenced_script_accepts_tracked_callers(
+    path: str, referrer: str, content: str
+) -> None:
+    snapshot = replace(
+        _snapshot(path, referrer),
+        script_references=ScriptReferenceEvidence((path,), (TrackedText(referrer, content),)),
+    )
+    assert SarjPolicy.evaluate_repository(snapshot, enabled_rule_ids=_UNREFERENCED_SCRIPT) == ()
+
+
+def test_unreferenced_script_ignores_self_tests_inventories_and_trigger_filters() -> None:
+    path = "scripts/run.py"
+    texts = (
+        TrackedText(path, "python scripts/run.py"),
+        TrackedText("tests/test_run.py", "python scripts/run.py"),
+        TrackedText("knip.json", '{"entry":["scripts/run.py"]}'),
+        TrackedText("suppression-baseline.json", '["scripts/run.py"]'),
+        TrackedText(".gitignore", "# snapshots written by scripts/run.py"),
+        TrackedText(".sarj-standards.toml", '[[exclude.overrides]]\npaths = ["scripts/run.py"]'),
+        TrackedText(
+            ".github/workflows/ci.yml", "on:\n  push:\n    paths:\n      - scripts/run.py\n"
+        ),
+    )
+    snapshot = replace(
+        _snapshot(*(item.path for item in texts)),
+        script_references=ScriptReferenceEvidence((path,), texts),
+    )
+    findings = SarjPolicy.evaluate_repository(snapshot, enabled_rule_ids=_UNREFERENCED_SCRIPT)
+    assert [(item.path, item.severity) for item in findings] == [(path, "warning")]
+
+
+def test_unreferenced_script_cycle_requires_a_caller_outside_the_cycle() -> None:
+    paths = ("scripts/a.sh", "scripts/b.sh")
+    texts = (TrackedText(paths[0], "./b.sh"), TrackedText(paths[1], "./a.sh"))
+    snapshot = replace(
+        _snapshot(*paths),
+        script_references=ScriptReferenceEvidence(paths, texts),
+    )
+    findings = SarjPolicy.evaluate_repository(snapshot, enabled_rule_ids=_UNREFERENCED_SCRIPT)
+    assert tuple(item.path for item in findings) == paths
+
+
+def test_unreferenced_script_accepts_a_dated_fingerprint_exception() -> None:
+    path = "scripts/run.py"
+    snapshot = replace(_snapshot(path), script_references=ScriptReferenceEvidence((path,), ()))
+    (finding,) = SarjPolicy.evaluate_repository(snapshot, enabled_rule_ids=_UNREFERENCED_SCRIPT)
+    exception = ExceptionRecord(
+        finding.rule_id,
+        finding.component_id,
+        finding.manifest_anchor,
+        semantic_fingerprint(finding),
+        "build-team",
+        "Called from a separately deployed job.",
+        "https://github.com/example/repository/issues/1",
+        "2026-12-01",
+        "2026-12-31",
+    )
+    manifest = replace(snapshot.manifest, exceptions=(exception,))
+    (accepted,) = apply_exceptions(
+        (replace(finding, fingerprint=exception.fingerprint),), manifest, date(2026, 12, 3)
+    )
+    assert accepted.exception is not None
 
 
 def _with_shared_blob(

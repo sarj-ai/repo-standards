@@ -39,6 +39,8 @@ const DESCRIPTIONS = {
     "Declare each tracked image’s purpose.",
   "repository/artifacts/unmanaged-lint-baselines":
     "Keep lint debt in managed baselines.",
+  "repository/artifacts/unreferenced-script":
+    "Connect scripts to tracked callers.",
   "repository/artifacts/untyped-javascript":
     "Use TypeScript or declare required JS.",
   "repository/documentation/added-markdown": "Review new Markdown pages.",
