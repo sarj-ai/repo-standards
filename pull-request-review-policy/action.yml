@@ -26,7 +26,7 @@ inputs:
     description: Token with contents read, pull requests write, and statuses write for reconciliation
     required: true
   review-optional-enabled:
-    description: Kill switch for the tier-zero zero-review lane
+    description: Deprecated compatibility input, ignored by review policy
     required: false
     default: 'false'
   required-check-app-id:
@@ -42,9 +42,6 @@ outputs:
   receipt-path:
     description: Path to the complete review-policy receipt
     value: ${{ steps.reconcile.outputs.receipt-path }}
-  tier:
-    description: Required human review tier
-    value: ${{ steps.reconcile.outputs.tier }}
   merge-ready:
     description: Whether the exact head passed review policy
     value: ${{ steps.reconcile.outputs.merge-ready }}
@@ -71,7 +68,6 @@ runs:
         INPUT_MERGE_GROUP_HEAD_SHA: ${{ inputs.merge-group-head-sha }}
         INPUT_MERGE_GROUP_HEAD_REF: ${{ inputs.merge-group-head-ref }}
         INPUT_REQUIRED_CHECK_APP_ID: ${{ inputs.required-check-app-id }}
-        INPUT_REVIEW_OPTIONAL_ENABLED: ${{ inputs.review-optional-enabled }}
         INPUT_POLICY_WORKFLOW_PATH: ${{ inputs.policy-workflow-path }}
         INPUT_ROOT: ${{ inputs.root }}
       run: bash "$GITHUB_ACTION_PATH/reconcile.sh"

@@ -65,7 +65,6 @@ _DEFAULT_MAXIMUM_COMMITS = 5
 _MAXIMUM_COMMITS = 9_999
 _MAXIMUM_TRANSITIONS = 64
 _MAXIMUM_REVIEW_POLICY_ITEMS = 256
-_MAXIMUM_COUNTED_LINES = 100_000_000
 _MAXIMUM_GITHUB_LOGIN_LENGTH = 256
 _GITHUB_APP_LOGIN_SUFFIX = "[bot]"
 _MINIMUM_SHA_PREFIX_LENGTH = 12
@@ -420,35 +419,12 @@ def parse_pull_request_review_policy(
         "domain_roots",
     }
     required = {
-        "zero_review_below_counted_lines",
-        "two_reviews_above_counted_lines",
         "migration_roots",
         "required_checks",
     }
     _strict_keys(data, fields, required, context)
-    zero_review_below = _integer(
-        data,
-        "zero_review_below_counted_lines",
-        context,
-        default=0,
-    )
-    two_reviews_above = _integer(
-        data,
-        "two_reviews_above_counted_lines",
-        context,
-        default=0,
-    )
-    if not 1 <= zero_review_below <= _MAXIMUM_COUNTED_LINES:
-        ConfigurationError.fail(
-            f"{context}.zero_review_below_counted_lines must be between "
-            f"1 and {_MAXIMUM_COUNTED_LINES}"
-        )
-    if not zero_review_below <= two_reviews_above <= _MAXIMUM_COUNTED_LINES:
-        ConfigurationError.fail(
-            f"{context}.two_reviews_above_counted_lines must be between "
-            "zero_review_below_counted_lines and "
-            f"{_MAXIMUM_COUNTED_LINES}"
-        )
+    _integer(data, "zero_review_below_counted_lines", context, default=0)
+    _integer(data, "two_reviews_above_counted_lines", context, default=0)
 
     def policy_strings(key: str, *, default: ParsedValue | None = None) -> tuple[str, ...]:
         fallback: ParsedValue = [] if default is None else default
@@ -500,8 +476,6 @@ def parse_pull_request_review_policy(
             f"{context}.accepted_check_conclusions supports success and optional skipped"
         )
     return PullRequestReviewPolicyConfig(
-        zero_review_below_counted_lines=zero_review_below,
-        two_reviews_above_counted_lines=two_reviews_above,
         migration_roots=migration_roots,
         required_checks=required_checks,
         required_body_sections=required_body_sections,

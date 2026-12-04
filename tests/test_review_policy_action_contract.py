@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import base64
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -12,7 +11,6 @@ import subprocess
 import sys
 import threading
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 import pytest
@@ -25,9 +23,6 @@ from repo_standards.github_review_policy import (
     GitHubRepositoryId,
     GitHubUserId,
     MergeGroupCommand,
-    OperationalPolicyRejected,
-    PolicyAccepted,
-    PolicyRejected,
     PullRequestCommand,
     PullRequestNumber,
     PullRequestSnapshot,
@@ -36,8 +31,6 @@ from repo_standards.github_review_policy import (
     check_conclusion,
     collect_required_checks,
     eligible_reviewer_ids,
-    fetch_reviewed_commits,
-    final_policy_decision,
     latest_human_reviews,
     merge_group_pull_request,
     merge_queue_head_sha,
@@ -53,7 +46,7 @@ from repo_standards.github_review_policy import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Mapping
 
 
 ROOT = Path(__file__).parents[1]
@@ -127,7 +120,6 @@ def test_review_policy_action_ignores_candidate_python_code(tmp_path: Path, inje
             "INPUT_MANIFEST_PATH": ".repo-standards/repository.toml",
             "INPUT_PR_NUMBER": "42",
             "INPUT_MERGE_GROUP_HEAD_SHA": "",
-            "INPUT_REVIEW_OPTIONAL_ENABLED": "false",
             "INPUT_REQUIRED_CHECK_APP_ID": "15368",
             "INPUT_POLICY_WORKFLOW_PATH": ".github/workflows/review-policy.yml",
             "PYTHONPATH": str(candidate),
@@ -234,94 +226,6 @@ def test_closed_pull_request_refusal_does_not_overwrite_status(
         assert "cannot fetch exact pull request revisions" in completed.stderr
         assert [payload.state for payload in posted] == ["pending"]
         assert current_status["state"] == "pending"
-
-
-@pytest.mark.parametrize(
-    ("lane_enabled", "same_repository", "author_is_bot", "draft", "expected"),
-    [
-        (True, True, False, False, (True, None)),
-        (False, True, False, False, (False, "review_optional_lane_disabled")),
-        (True, False, False, False, (False, "review_optional_fork_blocked")),
-        (True, True, True, False, (False, "review_optional_bot_author_blocked")),
-        (True, True, False, True, (False, "review_optional_draft_blocked")),
-    ],
-)
-def test_tier_zero_runtime_gate(
-    lane_enabled: bool,
-    same_repository: bool,
-    author_is_bot: bool,
-    draft: bool,
-    expected: tuple[bool, str | None],
-) -> None:
-    decision = final_policy_decision(
-        policy_passed=True,
-        tier=0,
-        lane_enabled=lane_enabled,
-        same_repository=same_repository,
-        author_is_bot=author_is_bot,
-        draft=draft,
-    )
-    if expected[0]:
-        assert isinstance(decision, PolicyAccepted)
-    else:
-        assert isinstance(decision, OperationalPolicyRejected)
-        assert decision.reason == expected[1]
-
-
-def test_non_tier_zero_runtime_gate_ignores_optional_lane() -> None:
-    decision = final_policy_decision(
-        policy_passed=True,
-        tier=1,
-        lane_enabled=False,
-        same_repository=False,
-        author_is_bot=True,
-        draft=True,
-    )
-    assert isinstance(decision, PolicyAccepted)
-
-
-@pytest.mark.parametrize(
-    ("policy_passed", "same_repository", "draft", "expected"),
-    [
-        (True, True, False, True),
-        (False, True, False, False),
-        (True, False, False, False),
-        (True, True, True, False),
-    ],
-)
-def test_verified_transition_runtime_gate(
-    policy_passed: bool,
-    same_repository: bool,
-    draft: bool,
-    expected: bool,
-) -> None:
-    decision = final_policy_decision(
-        policy_passed=policy_passed,
-        tier=0,
-        lane_enabled=False,
-        same_repository=same_repository,
-        author_is_bot=True,
-        draft=draft,
-        transition_exempt=True,
-    )
-    if expected:
-        assert isinstance(decision, PolicyAccepted)
-    elif not policy_passed:
-        assert isinstance(decision, PolicyRejected)
-    else:
-        assert isinstance(decision, OperationalPolicyRejected)
-
-
-def test_failed_policy_stays_blocked_when_optional_lane_is_enabled() -> None:
-    decision = final_policy_decision(
-        policy_passed=False,
-        tier=0,
-        lane_enabled=True,
-        same_repository=True,
-        author_is_bot=False,
-        draft=False,
-    )
-    assert isinstance(decision, PolicyRejected)
 
 
 @pytest.mark.parametrize("manifest_path", ["", "/absolute.toml", "../escape.toml", "a/../b.toml"])
@@ -1094,7 +998,7 @@ def test_merge_group_requires_current_queue_entry(
 
 def _receipt(earlier_approvals: list[dict[str, JSONValue]]) -> dict[str, JSONValue]:
     return {
-        "summary": {"tier": 1, "current_human_approvals": 1, "reasons": []},
+        "summary": {"required_human_reviews": 1, "current_human_approvals": 1, "reasons": []},
         "size": {"counted_lines": 300, "excluded_lines": 0},
         "provenance": {"evaluated_head": "a" * 40},
         "earlier_approvals": list[JSONValue](earlier_approvals),
@@ -1107,14 +1011,13 @@ def test_comment_names_allowlisted_bot_approvals_apart_from_human_ones() -> None
             {
                 "reviewer": "348999126:bulbul-review[bot]",
                 "commit_sha": "b" * 40,
-                "counted_lines_since_review": 900,
                 "carried_forward": True,
                 "allowlisted_bot": True,
             }
         ]
     )
     receipt["summary"] = {
-        "tier": 2,
+        "required_human_reviews": 2,
         "current_human_approvals": 1,
         "current_allowlisted_bot_approvals": 1,
         "allowlisted_bot_approvers": ["348999126:bulbul-review[bot]"],
@@ -1124,19 +1027,13 @@ def test_comment_names_allowlisted_bot_approvals_apart_from_human_ones() -> None
     comment = render_comment(
         receipt,
         final_passed=True,
-        lane_enabled=False,
-        operational_reason=None,
-        unavailable={},
     )
 
     assert (
         "- Approvals: **1** current human approval(s), "
         "**1** allowlisted bot approval(s) (`bulbul-review[bot]`)\n"
     ) in comment
-    assert (
-        f"- Earlier allowlisted bot approval by @bulbul-review[bot] on `{'b' * 12}`: "
-        "900 counted lines since\n"
-    ) in comment
+    assert f"- Earlier allowlisted bot approval by @bulbul-review[bot] on `{'b' * 12}`\n" in comment
 
 
 def test_comment_explains_prose_and_example_limits() -> None:
@@ -1154,9 +1051,6 @@ def test_comment_explains_prose_and_example_limits() -> None:
     comment = render_comment(
         receipt,
         final_passed=False,
-        lane_enabled=False,
-        operational_reason=None,
-        unavailable={},
     )
 
     assert "**501/500** prose characters" in comment
@@ -1172,9 +1066,6 @@ def test_comment_shows_total_limit_when_raw_budget_prevents_parsing() -> None:
     comment = render_comment(
         receipt,
         final_passed=False,
-        lane_enabled=False,
-        operational_reason=None,
-        unavailable={},
     )
 
     assert "**2001/2000** total characters" in comment
@@ -1191,9 +1082,6 @@ def test_comment_names_each_incomplete_body_section() -> None:
     comment = render_comment(
         receipt,
         final_passed=False,
-        lane_enabled=False,
-        operational_reason=None,
-        unavailable={},
     )
 
     assert (
@@ -1205,297 +1093,9 @@ def test_comment_without_allowlisted_bot_approvals_keeps_the_human_count_line() 
     comment = render_comment(
         _receipt([]),
         final_passed=True,
-        lane_enabled=False,
-        operational_reason=None,
-        unavailable={},
     )
 
     assert "- Approvals: **1** current human approval(s)\n" in comment
-
-
-def test_comment_explains_each_earlier_approval() -> None:
-    comment = render_comment(
-        _receipt(
-            [
-                {
-                    "reviewer": "20:measured",
-                    "commit_sha": "b" * 40,
-                    "counted_lines_since_review": 12,
-                    "carried_forward": True,
-                },
-                {
-                    "reviewer": "21:unmeasured",
-                    "commit_sha": "c" * 40,
-                    "counted_lines_since_review": None,
-                    "carried_forward": True,
-                },
-                {
-                    "reviewer": "22:gone",
-                    "commit_sha": "d" * 40,
-                    "counted_lines_since_review": None,
-                    "carried_forward": True,
-                },
-            ]
-        ),
-        final_passed=True,
-        lane_enabled=False,
-        operational_reason=None,
-        unavailable={"d" * 40: "fatal: remote error: upload-pack: not our ref"},
-    )
-
-    assert f"- Earlier approval by @measured on `{'b' * 12}`: 12 counted lines since\n" in comment
-    assert f"- Earlier approval by @unmeasured on `{'c' * 12}`: not measurable\n" in comment
-    assert (
-        f"- Earlier approval by @gone on `{'d' * 12}`: approved commit unavailable "
-        "(`fatal: remote error: upload-pack: not our ref`)\n"
-    ) in comment
-
-
-def _git(repository: Path, *arguments: str) -> str:
-    executable = shutil.which("git")
-    assert executable is not None
-    completed = subprocess.run(
-        [executable, "-C", str(repository), *arguments],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    return completed.stdout.strip()
-
-
-def _commit(repository: Path, name: str) -> str:
-    (repository / name).write_text(f"{name}\n", encoding="utf-8")
-    _git(repository, "add", ".")
-    _git(
-        repository,
-        "-c",
-        "user.name=Repository Lint",
-        "-c",
-        "user.email=repository-lint@example.invalid",
-        "commit",
-        "--quiet",
-        "-m",
-        name,
-    )
-    return _git(repository, "rev-parse", "HEAD")
-
-
-def test_force_pushed_approved_commit_is_fetched_by_object_id(tmp_path: Path) -> None:
-    origin = tmp_path / "origin"
-    origin.mkdir()
-    _git(origin, "init", "--quiet")
-    _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
-    base = _commit(origin, "base")
-    reviewed = _commit(origin, "reviewed")
-    _git(origin, "reset", "--quiet", "--hard", base)
-    head = _commit(origin, "rewritten")
-    clone = tmp_path / "clone"
-    _git(tmp_path, "clone", "--quiet", "--no-local", str(origin), str(clone))
-    reviews = (
-        {"reviewer": "20:reviewer", "state": "approved", "commit_sha": reviewed},
-        {"reviewer": "21:missing", "state": "approved", "commit_sha": "f" * 40},
-    )
-
-    unavailable = fetch_reviewed_commits(
-        clone, reviews, head_sha=head, token="", server_url="https://github.com"
-    )
-
-    assert _git(clone, "cat-file", "-t", reviewed) == "commit"
-    assert set(unavailable) == {"f" * 40}
-    assert unavailable["f" * 40].startswith(("fatal:", "error:"))
-
-
-@pytest.mark.parametrize("phase", ["cat-file", "fetch"], ids=("local-probe", "remote-fetch"))
-@pytest.mark.parametrize("failure", ["timeout", "spawn"], ids=("timeout", "cannot-start"))
-def test_unavailable_reviewed_commit_does_not_prevent_checking_other_approvals(
-    tmp_path: Path, phase: str, failure: str
-) -> None:
-    missing, available = "a" * 40, "b" * 40
-
-    def run(
-        command: Sequence[str], environment: Mapping[str, str]
-    ) -> subprocess.CompletedProcess[str]:
-        assert environment["GIT_TERMINAL_PROMPT"] == "0"
-        if available in command[-1]:
-            return subprocess.CompletedProcess(command, 0, "", "")
-        if phase not in command:
-            return subprocess.CompletedProcess(command, 1, "", "")
-        if failure == "timeout":
-            raise subprocess.TimeoutExpired(command, 120)
-        raise OSError
-
-    reviews = (
-        {"state": "approved", "commit_sha": missing},
-        {"state": "approved", "commit_sha": available},
-    )
-
-    unavailable = fetch_reviewed_commits(
-        tmp_path, reviews, head_sha="c" * 40, token="", server_url="https://github.com", run_git=run
-    )
-
-    reason = "git command timed out" if failure == "timeout" else "git command could not start"
-    assert unavailable == {missing: reason}
-
-
-_TOKEN = "test-token"
-
-
-def _basic(token: str) -> str:
-    return "basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
-
-
-@dataclass(frozen=True, slots=True)
-class _PrivateOrigin:
-    url: str
-    reviewed: str
-    head: str
-
-
-def _git_http_handler(project_root: Path) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            self._serve(b"")
-
-        def do_POST(self) -> None:
-            self._serve(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
-
-        def _serve(self, body: bytes) -> None:
-            if self.headers.get_all("Authorization") != [_basic(_TOKEN)]:
-                self.send_response(401)
-                self.send_header("WWW-Authenticate", 'Basic realm="private"')
-                self.end_headers()
-                return
-            parsed = urlsplit(self.path)
-            backend = subprocess.run(
-                ["git", "http-backend"],
-                input=body,
-                capture_output=True,
-                check=True,
-                timeout=10,
-                env={
-                    "GIT_PROJECT_ROOT": str(project_root),
-                    "GIT_HTTP_EXPORT_ALL": "1",
-                    "PATH_INFO": parsed.path,
-                    "QUERY_STRING": parsed.query,
-                    "REQUEST_METHOD": self.command,
-                    "CONTENT_TYPE": self.headers.get("Content-Type", ""),
-                    "GIT_PROTOCOL": self.headers.get("Git-Protocol", ""),
-                    "REMOTE_ADDR": "127.0.0.1",
-                },
-            )
-            head, _, payload = backend.stdout.partition(b"\r\n\r\n")
-            headers = [line.split(": ", 1) for line in head.decode().split("\r\n")]
-            status = next((int(value[:3]) for name, value in headers if name == "Status"), 200)
-            self.send_response(status)
-            for name, value in headers:
-                if name != "Status":
-                    self.send_header(name, value)
-            self.end_headers()
-            self.wfile.write(payload)
-
-    return Handler
-
-
-@pytest.fixture
-def private_origin(tmp_path: Path) -> Iterator[_PrivateOrigin]:
-    origin = tmp_path / "srv" / "origin.git"
-    origin.mkdir(parents=True)
-    _git(origin, "init", "--quiet")
-    _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
-    base = _commit(origin, "base")
-    reviewed = _commit(origin, "reviewed")
-    _git(origin, "reset", "--quiet", "--hard", base)
-    head = _commit(origin, "rewritten")
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _git_http_handler(origin.parent))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield _PrivateOrigin(
-            f"http://127.0.0.1:{server.server_address[1]}/origin.git", reviewed, head
-        )
-    finally:
-        server.shutdown()
-        thread.join()
-
-
-def _clone_without_credentials(origin: _PrivateOrigin, destination: Path) -> Path:
-    _git(
-        destination.parent,
-        "-c",
-        f"http.extraheader=AUTHORIZATION: {_basic(_TOKEN)}",
-        "clone",
-        "--quiet",
-        origin.url,
-        str(destination),
-    )
-    return destination
-
-
-def _approved(origin: _PrivateOrigin) -> tuple[dict[str, str | None], ...]:
-    return ({"reviewer": "20:reviewer", "state": "approved", "commit_sha": origin.reviewed},)
-
-
-def _server_url(origin: _PrivateOrigin) -> str:
-    return origin.url.removesuffix("/origin.git")
-
-
-def test_force_pushed_approved_commit_is_fetched_from_a_private_origin_with_the_token(
-    tmp_path: Path, private_origin: _PrivateOrigin
-) -> None:
-    clone = _clone_without_credentials(private_origin, tmp_path / "clone")
-
-    unavailable = fetch_reviewed_commits(
-        clone,
-        _approved(private_origin),
-        head_sha=private_origin.head,
-        token=_TOKEN,
-        server_url=_server_url(private_origin),
-    )
-
-    assert unavailable == {}
-    assert _git(clone, "cat-file", "-t", private_origin.reviewed) == "commit"
-    assert _TOKEN not in (clone / ".git" / "config").read_text(encoding="utf-8")
-
-
-def test_reviewed_commit_fetch_replaces_a_header_left_by_checkout(
-    tmp_path: Path, private_origin: _PrivateOrigin
-) -> None:
-    clone = _clone_without_credentials(private_origin, tmp_path / "clone")
-    _git(
-        clone,
-        "config",
-        f"http.{_server_url(private_origin)}/.extraheader",
-        f"AUTHORIZATION: {_basic('expired-token')}",
-    )
-
-    unavailable = fetch_reviewed_commits(
-        clone,
-        _approved(private_origin),
-        head_sha=private_origin.head,
-        token=_TOKEN,
-        server_url=_server_url(private_origin),
-    )
-
-    assert unavailable == {}
-    assert _git(clone, "cat-file", "-t", private_origin.reviewed) == "commit"
-
-
-def test_unauthenticated_reviewed_commit_fetch_reports_why_it_failed(
-    tmp_path: Path, private_origin: _PrivateOrigin
-) -> None:
-    clone = _clone_without_credentials(private_origin, tmp_path / "clone")
-
-    unavailable = fetch_reviewed_commits(
-        clone,
-        _approved(private_origin),
-        head_sha=private_origin.head,
-        token="",
-        server_url=_server_url(private_origin),
-    )
-
-    assert set(unavailable) == {private_origin.reviewed}
-    assert unavailable[private_origin.reviewed].startswith("fatal:")
 
 
 @pytest.mark.parametrize(
@@ -1544,16 +1144,3 @@ def test_reconciliation_refuses_invalid_app_identifiers(identifier: int) -> None
     args.required_check_app_id = identifier
     with pytest.raises(ReconciliationError, match="positive"):
         reconciliation_command(args)
-
-
-@pytest.mark.parametrize("tier", [None, True, "0", -1, 3, []])
-def test_accepted_policy_requires_valid_tier_evidence(tier: JSONValue) -> None:
-    with pytest.raises(ReconciliationError, match="tier evidence"):
-        final_policy_decision(
-            policy_passed=True,
-            tier=tier,
-            lane_enabled=True,
-            same_repository=True,
-            author_is_bot=False,
-            draft=False,
-        )

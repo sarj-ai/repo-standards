@@ -193,8 +193,6 @@ MAXIMUM_BODY_CHARACTERS = 10000
 
 @dataclass(frozen=True, slots=True)
 class PullRequestReviewPolicyConfig:
-    zero_review_below_counted_lines: int
-    two_reviews_above_counted_lines: int
     migration_roots: tuple[str, ...]
     required_checks: tuple[str, ...]
     required_body_sections: tuple[str, ...]

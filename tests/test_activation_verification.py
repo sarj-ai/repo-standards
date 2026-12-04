@@ -40,11 +40,6 @@ from repo_standards.core.review_policy import (
     ReviewPolicyEvidence,
     evaluate_review_policy,
 )
-from repo_standards.github_review_policy import (
-    PolicyAccepted,
-    PolicyRejected,
-    final_policy_decision,
-)
 
 
 BASE, HEAD, SOURCE, ACTIVATION = (letter * 40 for letter in "abad")
@@ -431,20 +426,6 @@ def test_authenticated_multifile_activation_waives_only_review_floors():
     config = ReviewPolicyConfig(author_review_floor=1, verified_activation=proof)
     result = evaluate_review_policy(evidence, config)
     assert result.required_human_reviews == 0
-    for policy_passed in (True, False):
-        decision = final_policy_decision(
-            policy_passed=policy_passed,
-            tier=0,
-            lane_enabled=False,
-            same_repository=True,
-            author_is_bot=True,
-            draft=False,
-            verified_activation=proof,
-        )
-        if policy_passed:
-            assert isinstance(decision, PolicyAccepted)
-        else:
-            assert isinstance(decision, PolicyRejected)
     ordinary = evaluate_review_policy(evidence, ReviewPolicyConfig(author_review_floor=1))
     assert ordinary.required_human_reviews == 1
 
@@ -665,7 +646,6 @@ def test_authenticated_activation_keeps_technical_and_body_policy(failure: str) 
 
 def _activation_evidence() -> ReviewPolicyEvidence:
     return ReviewPolicyEvidence(
-        counted_lines=30,
         changed_paths=("domain/api.tf", "domain/worker.tf"),
         evaluated_head_sha=GitObjectId(HEAD),
         current_head_sha=GitObjectId(HEAD),

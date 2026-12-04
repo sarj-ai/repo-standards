@@ -197,8 +197,6 @@ exempt_all_automation = true
 
 _REVIEW_POLICY = b"""
 [pull_request.review_policy]
-zero_review_below_counted_lines = 200
-two_reviews_above_counted_lines = 800
 migration_roots = ["db/migrations", "services/api/migrations"]
 required_checks = ["lint", "test"]
 required_body_sections = ["QA impact / blast radius", "Manual tests"]
@@ -233,8 +231,6 @@ def test_manifest_parses_review_policy() -> None:
     assert manifest.pull_request is not None
     policy = manifest.pull_request.review_policy
     assert policy is not None
-    assert policy.zero_review_below_counted_lines == 200
-    assert policy.two_reviews_above_counted_lines == 800
     assert policy.migration_roots == ("db/migrations", "services/api/migrations")
     assert policy.required_checks == ("lint", "test")
     assert policy.required_body_sections == (
@@ -398,19 +394,9 @@ advisory_base_ref = "dev"
     ("old", "new", "message"),
     [
         (
-            b"zero_review_below_counted_lines = 200",
-            b"zero_review_below_counted_lines = true",
+            b"[pull_request.review_policy]",
+            b"[pull_request.review_policy]\nzero_review_below_counted_lines = true",
             "zero_review_below_counted_lines must be an integer",
-        ),
-        (
-            b"zero_review_below_counted_lines = 200",
-            b"zero_review_below_counted_lines = 0",
-            "zero_review_below_counted_lines must be between",
-        ),
-        (
-            b"two_reviews_above_counted_lines = 800",
-            b"two_reviews_above_counted_lines = 199",
-            "two_reviews_above_counted_lines must be between",
         ),
         (
             b'migration_roots = ["db/migrations", "services/api/migrations"]',

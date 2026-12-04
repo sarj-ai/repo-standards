@@ -270,8 +270,6 @@ def _run_pull_request_template(source: str) -> tuple[RuleId, ...]:
         pull_request=PullRequestConfig(
             commit_history=PullRequestCommitHistoryConfig(advisory_base_ref="main"),
             review_policy=PullRequestReviewPolicyConfig(
-                zero_review_below_counted_lines=200,
-                two_reviews_above_counted_lines=800,
                 migration_roots=(),
                 required_checks=(),
                 required_body_sections=context.required,
