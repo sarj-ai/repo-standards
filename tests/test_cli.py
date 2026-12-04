@@ -144,6 +144,50 @@ def test_pull_request_size_command_returns_stable_json(tmp_path: Path) -> None:
     ]
 
 
+def test_pull_request_size_uses_base_attributes_for_each_move_path(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "--quiet")
+    _git(tmp_path, "config", "diff.renames", "true")
+    source = "src/café old\tfile.txt"
+    destination = "tests/café new\tfile.txt"
+    generated = "generated/client.txt"
+    attributes = tmp_path / ".gitattributes"
+    attributes.write_text("generated/** pr-size-excluded\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "generated").mkdir()
+    (tmp_path / source).write_text("first\nsecond\n", encoding="utf-8")
+    (tmp_path / generated).write_text("old\n", encoding="utf-8")
+    _commit_changes(tmp_path)
+    base = _git(tmp_path, "rev-parse", "HEAD")
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / source).rename(tmp_path / destination)
+    (tmp_path / generated).write_text("new\n", encoding="utf-8")
+    (tmp_path / "asset.bin").write_bytes(b"\0binary\n")
+    attributes.write_text("src/** -diff pr-size-excluded\n", encoding="utf-8")
+    _commit_changes(tmp_path)
+
+    result = runner.invoke(
+        app, ["pull-request", "size", str(tmp_path), "--base", base, "--format", "json"]
+    )
+
+    assert result.exit_code == 0, result.stdout
+    payload = _json_object(result.stdout)
+    assert [
+        (item["path"], item["category"], item["additions"], item["deletions"])
+        for item in _object_list(payload["files"])
+    ] == [
+        (".gitattributes", "production", 1, 1),
+        ("asset.bin", "binary", 0, 0),
+        (generated, "generated", 1, 1),
+        (source, "production", 0, 2),
+        (destination, "test", 2, 0),
+    ]
+    summary = _object(payload["summary"])
+    assert summary["counted_lines"] == 6
+    assert summary["excluded_lines"] == 2
+    assert summary["binary_files"] == 1
+
+
 def test_pull_request_size_command_writes_full_canonical_report(tmp_path: Path) -> None:
     _git(tmp_path, "init", "--quiet")
     (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")

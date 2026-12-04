@@ -240,7 +240,7 @@ def analyze_pull_request_size(
         resolved,
         base=base,
         head=head,
-        records=_numstat(resolved, f"{base}...{head}"),
+        records=_numstat(resolved, f"{base}...{head}", attribute_source=base),
         generated_attribute=generated_attribute,
     )
 
@@ -271,7 +271,7 @@ def analyze_size_since_review(
             resolved,
             base=replayed,
             head=head,
-            records=_numstat(resolved, replayed, head),
+            records=_numstat(resolved, replayed, head, attribute_source=replayed),
             generated_attribute=generated_attribute,
         )
     except ConfigurationError:
@@ -322,9 +322,13 @@ def _classified_size(
     )
 
 
-def _numstat(root: Path, *revisions: str) -> tuple[tuple[int, int, str, bool], ...]:
+def _numstat(
+    root: Path, *revisions: str, attribute_source: str
+) -> tuple[tuple[int, int, str, bool], ...]:
+    # Use the same trusted attributes for diff drivers and generated-path classification.
     output = _git(
         root,
+        f"--attr-source={attribute_source}",
         "diff",
         "--no-ext-diff",
         "--no-textconv",
