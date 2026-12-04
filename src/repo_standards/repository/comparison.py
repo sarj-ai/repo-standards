@@ -114,35 +114,6 @@ def with_tracked_texts(
     return replace(snapshot, tracked_texts=pages)
 
 
-def _with_script_references(root: Path, snapshot: RepositorySnapshot) -> RepositorySnapshot:
-    provenance = snapshot.provenance
-    if provenance.mode == "worktree":
-        ConfigurationError.fail("Script references require an exact Git tree or index")
-    identity = GitIdentity(provenance.source_revision, provenance.tree_digest, provenance.mode)
-    paths = tuple(item.path for item in snapshot.inspection.tracked_files)
-    candidates = tuple(path for path in paths if is_script_candidate(path))
-    generated = attribute_paths(
-        root,
-        source="--cached" if identity.mode == "git-index" else f"--source={identity.tree_digest}",
-        paths=candidates,
-        attribute="linguist-generated",
-        values=frozenset({b"set", b"true"}),
-    )
-    candidates = tuple(path for path in candidates if path not in generated)
-    if not candidates:
-        return snapshot
-    referrers = tuple(path for path in paths if is_script_referrer(path))
-    texts = tuple(
-        TrackedText(blob.path, blob.content.decode("utf-8", errors="replace"))
-        for start in range(0, len(referrers), _BLOB_BATCH)
-        for blob in read_tracked_blob_contents(
-            root, referrers[start : start + _BLOB_BATCH], identity=identity
-        )
-        if b"\0" not in blob.content
-    )
-    return replace(snapshot, script_references=ScriptReferenceEvidence(candidates, texts))
-
-
 def with_documentation_comparison(
     root: Path,
     snapshot: RepositorySnapshot,
@@ -505,3 +476,32 @@ def with_rule_inputs(
     if any(item.rule_id == UNREFERENCED_SCRIPT_RULE_ID for item in enabled_rules):
         return _with_script_references(root, snapshot)
     return snapshot
+
+
+def _with_script_references(root: Path, snapshot: RepositorySnapshot) -> RepositorySnapshot:
+    provenance = snapshot.provenance
+    if provenance.mode == "worktree":
+        ConfigurationError.fail("Script references require an exact Git tree or index")
+    identity = GitIdentity(provenance.source_revision, provenance.tree_digest, provenance.mode)
+    paths = tuple(item.path for item in snapshot.inspection.tracked_files)
+    candidates = tuple(path for path in paths if is_script_candidate(path))
+    generated = attribute_paths(
+        root,
+        source="--cached" if identity.mode == "git-index" else f"--source={identity.tree_digest}",
+        paths=candidates,
+        attribute="linguist-generated",
+        values=frozenset({b"set", b"true"}),
+    )
+    candidates = tuple(path for path in candidates if path not in generated)
+    if not candidates:
+        return snapshot
+    referrers = tuple(path for path in paths if is_script_referrer(path))
+    texts = tuple(
+        TrackedText(blob.path, blob.content.decode("utf-8", errors="replace"))
+        for start in range(0, len(referrers), _BLOB_BATCH)
+        for blob in read_tracked_blob_contents(
+            root, referrers[start : start + _BLOB_BATCH], identity=identity
+        )
+        if b"\0" not in blob.content
+    )
+    return replace(snapshot, script_references=ScriptReferenceEvidence(candidates, texts))

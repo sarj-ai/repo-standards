@@ -169,19 +169,7 @@ def run_rule_example(fixture_id: FixtureId, source: str) -> tuple[RuleId, ...]:
 
 def _run_documentation_example(rule_id: RuleId, source: str) -> tuple[RuleId, ...]:
     if rule_id in {LOCAL_LINKS_RULE_ID, UNREFERENCED_SCRIPT_RULE_ID}:
-        context = _LocalLinksExampleSource.model_validate_json(source)
-        pages = (TrackedText("README.md", context.readme),)
-        return _run_snapshot(
-            ("README.md", *context.tracked),
-            pages=pages,
-            evidence=(
-                ScriptReferenceEvidence(
-                    tuple(path for path in context.tracked if is_script_candidate(path)), pages
-                )
-                if rule_id == UNREFERENCED_SCRIPT_RULE_ID
-                else None
-            ),
-        )
+        return _run_readme_example(rule_id, source)
     if rule_id == MAKE_TARGETS_RULE_ID:
         make = _MakeTargetsExampleSource.model_validate_json(source)
         pages = (TrackedText("Makefile", make.makefile), TrackedText("README.md", make.readme))
@@ -242,6 +230,16 @@ def _run_documentation_example(rule_id: RuleId, source: str) -> tuple[RuleId, ..
 
 def _run_repository_path(source: str) -> tuple[RuleId, ...]:
     return _run_snapshot((source.strip(),))
+
+
+def _run_readme_example(rule_id: RuleId, source: str) -> tuple[RuleId, ...]:
+    context = _LocalLinksExampleSource.model_validate_json(source)
+    pages = (TrackedText("README.md", context.readme),)
+    evidence = None
+    if rule_id == UNREFERENCED_SCRIPT_RULE_ID:
+        candidates = tuple(path for path in context.tracked if is_script_candidate(path))
+        evidence = ScriptReferenceEvidence(candidates, pages)
+    return _run_snapshot(("README.md", *context.tracked), pages=pages, evidence=evidence)
 
 
 def _run_makefile_comparison(source: str) -> tuple[RuleId, ...]:

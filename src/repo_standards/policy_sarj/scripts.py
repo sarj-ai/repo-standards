@@ -21,8 +21,8 @@ if TYPE_CHECKING:
 
 
 UNREFERENCED_SCRIPT_RULE_ID = RuleId("repository/artifacts/unreferenced-script")
-_SCRIPT_DIRS = {"scripts", "bin", "tools", "hack"}
-_SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".ts", ".mts", ".js", ".mjs", ".sql"}
+_SCRIPT_DIRS = frozenset({"scripts", "bin", "tools", "hack"})
+_SCRIPT_SUFFIXES = frozenset({".py", ".sh", ".bash", ".ts", ".mts", ".js", ".mjs", ".sql"})
 _SCRIPT_PATH = re.compile("|".join(map(re.escape, sorted(_SCRIPT_SUFFIXES))), re.IGNORECASE)
 _JS_SUFFIXES = (".ts", ".mts", ".js", ".mjs")
 _FIXTURE_DIRS = {
@@ -34,20 +34,22 @@ _FIXTURE_DIRS = {
     "golden",
     "goldens",
 }
-_INVENTORIES = {
-    "knip.json",
-    "knip.jsonc",
-    ".knip.json",
-    ".knip.jsonc",
-    ".secrets.baseline",
-    "lint-exempt.json",
-    ".gitignore",
-    ".gitattributes",
-    ".dockerignore",
-    ".npmignore",
-}
+_INVENTORIES = frozenset(
+    {
+        "knip.json",
+        "knip.jsonc",
+        ".knip.json",
+        ".knip.jsonc",
+        ".secrets.baseline",
+        "lint-exempt.json",
+        ".gitignore",
+        ".gitattributes",
+        ".dockerignore",
+        ".npmignore",
+    }
+)
 _LEDGER = re.compile(r"(?:^|[-.])(?:baseline|baseline-bootstrap|suppressions?)(?:[.-]|$)")
-_LEDGER_SUFFIXES = {".json", ".jsonc", ".txt", ".yaml", ".yml", ".toml", ".baseline"}
+_LEDGER_SUFFIXES = frozenset({".json", ".jsonc", ".txt", ".yaml", ".yml", ".toml", ".baseline"})
 _TEST_STEM = re.compile(r"^(?:test|spec)[_.-]|[_.-](?:test|spec)$")
 _PATH_TOKEN = re.compile(r"(?<![\w./@+-])[\w./@+-]*[\w+-](?![\w/@+-])")
 _QUOTED_PATH = re.compile(r"""(["'`])([^"'\x60\r\n]+)\1""")
@@ -114,49 +116,13 @@ def unreferenced_script_diagnostics(
         if posixpath.basename(item.path) in {"Makefile", "component.toml"}
     )
     candidates = set(evidence.candidates)
-    names: dict[str, set[str]] = defaultdict(set)
-    for path in candidates:
-        file = PurePosixPath(path)
-        names[file.name].add(path)
-        for parent in file.parents:
-            if parent.as_posix() in roots:
-                names[file.relative_to(parent).as_posix()].add(path)
-    modules = _module_paths(candidates, roots)
-    edges: dict[str, set[str]] = defaultdict(set)
     policy_manifests = {
         ".sarj-standards.toml",
         ".repo-standards/repository.toml",
         snapshot.provenance.manifest_path,
     }
-    for item in evidence.referrers:
-        if not is_script_referrer(item.path):
-            continue
-        referrer = (
-            replace(item, content=_without_suppressions(item.content))
-            if item.path in policy_manifests
-            else item
-        )
-        targets = _references(
-            referrer,
-            candidates=candidates,
-            roots=roots,
-            names=names,
-            modules=modules,
-        )
-        targets.discard(item.path)
-        if is_test_path(item.path):
-            stem = _stem(item.path, test=True)
-            targets = {path for path in targets if _stem(path) != stem}
-        if targets:
-            edges[item.path] = targets
-
-    reachable: set[str] = set()
-    pending = [target for path in edges.keys() - candidates for target in edges[path]]
-    while pending:
-        path = pending.pop()
-        if path not in reachable:
-            reachable.add(path)
-            pending.extend(edges[path] - reachable)
+    edges = _reference_graph(evidence.referrers, candidates, roots, policy_manifests)
+    reachable = _reachable_scripts(edges, candidates)
 
     components = ComponentIndex(snapshot.manifest.components)
     return tuple(
@@ -183,6 +149,56 @@ def unreferenced_script_diagnostics(
     )
 
 
+def _reference_graph(
+    referrers: Iterable[TrackedText],
+    candidates: set[str],
+    roots: set[str],
+    policy_manifests: set[str],
+) -> dict[str, set[str]]:
+    names = _candidate_names(candidates, roots)
+    modules = _module_paths(candidates, roots)
+    edges: dict[str, set[str]] = {}
+    for item in referrers:
+        if not is_script_referrer(item.path):
+            continue
+        referrer = item
+        if item.path in policy_manifests:
+            referrer = replace(item, content=_without_suppressions(item.content))
+        targets = _references(
+            referrer, candidates=candidates, roots=roots, names=names, modules=modules
+        )
+        targets.discard(item.path)
+        if is_test_path(item.path):
+            stem = _stem(item.path, test=True)
+            targets = {path for path in targets if _stem(path) != stem}
+        if targets:
+            edges[item.path] = targets
+    return edges
+
+
+def _candidate_names(candidates: set[str], roots: set[str]) -> dict[str, set[str]]:
+    names: dict[str, set[str]] = defaultdict(set)
+    for path in candidates:
+        file = PurePosixPath(path)
+        names[file.name].add(path)
+        for parent in file.parents:
+            if parent.as_posix() in roots:
+                names[file.relative_to(parent).as_posix()].add(path)
+    return names
+
+
+def _reachable_scripts(edges: dict[str, set[str]], candidates: set[str]) -> set[str]:
+    reachable: set[str] = set()
+    pending = [target for path in edges.keys() - candidates for target in edges[path]]
+    while pending:
+        path = pending.pop()
+        if path in reachable:
+            continue
+        reachable.add(path)
+        pending.extend(edges.get(path, set()) - reachable)
+    return reachable
+
+
 def _stem(path: str, *, test: bool = False) -> str:
     stem = PurePosixPath(path).stem.casefold()
     return re.sub(r"[-_.]", "", _TEST_STEM.sub("", stem) if test else stem)
@@ -199,40 +215,71 @@ def _references(
     content = referrer.content
     file = PurePosixPath(referrer.path)
     parents = tuple(parent.as_posix() for parent in file.parents)
+    reference_lines = (
+        _workflow_reference_lines(content)
+        if _is_workflow(referrer.path, file.suffix)
+        else content.splitlines()
+    )
+    lines = tuple(line for line in reference_lines if "." in line or "-m" in line)
+    targets = _literal_references(referrer, lines, roots, candidates, names)
+    for line in lines:
+        for match in _MODULE_RUN.finditer(line):
+            targets.update(_unique_module(match[1], parents[0], modules))
+    if file.suffix in {*_JS_SUFFIXES, ".tsx", ".jsx", ".cts", ".cjs"}:
+        targets.update(_javascript_imports(lines, parents[0], candidates))
+    if file.suffix == ".py" and modules and "import" in content:
+        targets.update(_python_imports(content, parents, candidates, modules))
+    return targets
+
+
+def _is_workflow(path: str, suffix: str) -> bool:
+    return path.startswith(".github/workflows/") and suffix in {".yaml", ".yml"}
+
+
+def _literal_references(
+    referrer: TrackedText,
+    lines: Iterable[str],
+    roots: set[str],
+    candidates: set[str],
+    names: dict[str, set[str]],
+) -> set[str]:
+    content = referrer.content
+    file = PurePosixPath(referrer.path)
+    parents = tuple(parent.as_posix() for parent in file.parents)
     anchors = (parents[0], *(parent for parent in parents[1:] if parent in roots), ".")
     docker = _docker_copies(content) if "dockerfile" in file.name.casefold() else ()
-    workflow = referrer.path.startswith(".github/workflows/") and file.suffix in {".yaml", ".yml"}
-    checkout_paths = _checkout_paths(content) if workflow else ()
-    if workflow:
+    checkout_paths: tuple[str, ...] = ()
+    if _is_workflow(referrer.path, file.suffix):
+        checkout_paths = _checkout_paths(content)
         anchors += tuple(match[1] for match in _WORKFLOW_DIRECTORY.finditer(content))
     variables = (
         tuple(match[1] for match in _SCRIPT_DIR_ASSIGNMENT.finditer(content))
         if file.suffix in {".sh", ".bash", ""}
         else ()
     )
-    lines = _reference_lines(content, workflow=workflow)
     targets: set[str] = set()
     for line in lines:
-        if "." not in line and "-m" not in line:
+        if not _SCRIPT_PATH.search(line):
             continue
-        for token in (
-            _path_tokens(line, variables, checkout_paths) if _SCRIPT_PATH.search(line) else ()
-        ):
+        for token in _path_tokens(line, variables, checkout_paths):
             if posixpath.basename(token) in names:
                 targets.update(_path_matches(token, candidates, anchors, docker, names))
-        for match in _MODULE_RUN.finditer(line):
-            targets.update(_unique_module(match[1], parents[0], modules))
-        if file.suffix in {*_JS_SUFFIXES, ".tsx", ".jsx", ".cts", ".cjs"}:
-            for match in _JS_IMPORT.finditer(line):
-                path = posixpath.normpath(posixpath.join(parents[0], match[1]))
-                exact = {path} & candidates
-                stem = path.removesuffix(".js").removesuffix(".mjs")
-                stems = (stem,) if stem != path else (path, f"{path}/index")
-                matches = {item + suffix for item in stems for suffix in _JS_SUFFIXES} & candidates
-                targets.update(exact or (matches if len(matches) == 1 else ()))
-    if file.suffix == ".py" and modules and "import" in content:
-        targets.update(_python_imports(content, parents, candidates, modules))
     return targets
+
+
+def _javascript_imports(
+    lines: Iterable[str], directory: str, candidates: set[str]
+) -> Iterator[str]:
+    for match in chain.from_iterable(map(_JS_IMPORT.finditer, lines)):
+        path = posixpath.normpath(posixpath.join(directory, match[1]))
+        if path in candidates:
+            yield path
+            continue
+        stem = path.removesuffix(".js").removesuffix(".mjs")
+        stems = (stem,) if stem != path else (path, f"{path}/index")
+        matches = {item + suffix for item in stems for suffix in _JS_SUFFIXES} & candidates
+        if len(matches) == 1:
+            yield from matches
 
 
 def _path_tokens(
@@ -270,21 +317,19 @@ def _without_suppressions(content: str) -> str:
     return "\n".join(lines)
 
 
-def _reference_lines(content: str, *, workflow: bool) -> Iterator[str]:
-    if not workflow:
-        yield from content.splitlines()
-        return
+def _workflow_reference_lines(content: str) -> Iterator[str]:
     in_trigger = False
     trigger_indent: int | None = None
     for line in content.splitlines():
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip())
-        if not indent and not line.startswith("#"):
+        top_level = not indent and not line.startswith("#")
+        if top_level:
             in_trigger = _WORKFLOW_ON.match(line) is not None
             trigger_indent = None
-            if in_trigger:
-                continue
+        if top_level and in_trigger:
+            continue
         if trigger_indent is not None and (
             indent > trigger_indent or (indent == trigger_indent and line.lstrip().startswith("-"))
         ):
@@ -370,16 +415,32 @@ def _python_imports(
     except SyntaxError, ValueError:
         return
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                yield from _unique_module(alias.name, parents[0], modules)
-        elif isinstance(node, ast.ImportFrom):
-            package = node.module or ""
-            names = (package, *(f"{package}.{alias.name}".lstrip(".") for alias in node.names))
-            for name in filter(None, names):
-                if not node.level:
-                    yield from _unique_module(name, parents[0], modules)
-                elif node.level <= len(parents):
-                    path = posixpath.join(parents[node.level - 1], name.replace(".", "/") + ".py")
-                    if path in candidates:
-                        yield path
+        match node:
+            case ast.Import(names=aliases):
+                for alias in aliases:
+                    yield from _unique_module(alias.name, parents[0], modules)
+            case ast.ImportFrom():
+                yield from _python_from_import(node, parents, candidates, modules)
+            case _:
+                pass
+
+
+def _python_from_import(
+    node: ast.ImportFrom,
+    parents: tuple[str, ...],
+    candidates: set[str],
+    modules: dict[str, set[str]],
+) -> Iterator[str]:
+    if node.level > len(parents):
+        return
+    package = node.module or ""
+    names = (package, *(f"{package}.{alias.name}".lstrip(".") for alias in node.names))
+    if not node.level:
+        for name in filter(None, names):
+            yield from _unique_module(name, parents[0], modules)
+        return
+    directory = parents[node.level - 1]
+    for name in filter(None, names):
+        path = posixpath.join(directory, name.replace(".", "/") + ".py")
+        if path in candidates:
+            yield path
