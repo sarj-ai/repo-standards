@@ -20,16 +20,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: '0.13.5'
+          version: '0.13.10'
           enable-cache: true
           cache-dependency-glob: |
             .sarj-standards.toml
@@ -46,8 +46,8 @@ jobs:
         run: uv sync --locked
       - name: Install the pinned native tool bootstrap
         env:
-          UV_PYTHON_DOWNLOADS_JSON_URL: https://raw.githubusercontent.com/astral-sh/uv/4ecd0eff2a81e3ffdcd7cfee10d08936e4747c17/crates/uv-python-managed/download-metadata.json
-        run: uv run --no-config --no-project --python 3.15.0 --with code-standards==9.76.1 python -m sarj_standards.libs.adoption.native_bootstrap
+          UV_PYTHON_DOWNLOADS_JSON_URL: https://raw.githubusercontent.com/astral-sh/uv/e3e7c1eacb980339352a5ad69affcd3b6c206c92/crates/uv-python-managed/download-metadata.json
+        run: uv run --no-config --no-project --python 3.15.2 --with code-standards==9.312.0 python -m sarj_standards.libs.adoption.native_bootstrap
       - name: Install and attest applicable native tools
         env:
           GITHUB_TOKEN: ${{ github.server_url == 'https://github.com' && github.token || '' }}

@@ -2,7 +2,7 @@
   "fingerprints": [],
   "include_warnings": true,
   "policy": "sarj",
-  "policy_version": 40,
+  "policy_version": 58,
   "repository_id": "repo-standards",
   "schema_version": 2,
   "scope_digest": "dd22e9dd7e77441bb18e266bf19e9b8954a303fda3c685076fce068f7d22be79"
