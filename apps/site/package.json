@@ -27,7 +27,7 @@
     "@astrojs/check": "0.9.12",
     "@astrojs/sitemap": "3.7.6",
     "@eslint/js": "10.0.1",
-    "@sarj/eslint-plugin": "19.69.0",
+    "@sarj/eslint-plugin": "19.72.0",
     "@types/node": "26.6.11",
     "@typescript/native": "npm:typescript@7.0.2",
     "eslint": "10.15.0",
