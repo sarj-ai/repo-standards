@@ -48,7 +48,7 @@ _INVENTORIES = frozenset(
         ".npmignore",
     }
 )
-_LEDGER = re.compile(r"(?:^|[-.])(?:baseline|baseline-bootstrap|suppressions?)(?:[.-]|$)")
+_LEDGER = re.compile(r"(?:^|[-._])(?:baseline|baseline-bootstrap|suppressions?)(?:[._-]|$)")
 _LEDGER_SUFFIXES = frozenset({".json", ".jsonc", ".txt", ".yaml", ".yml", ".toml", ".baseline"})
 _TEST_STEM = re.compile(r"^(?:test|spec)[_.-]|[_.-](?:test|spec)$")
 _PATH_TOKEN = re.compile(r"(?<![\w./@+-])[\w./@+-]*[\w+-](?![\w/@+-])")
@@ -67,6 +67,9 @@ _SCRIPT_DIR_ASSIGNMENT = re.compile(
     r"(?m)^\s*(\w+)=[^\n]*\bdirname\s+[^\n]*(?:\$0|\$\{BASH_SOURCE\[0\]\})"
 )
 _WORKFLOW_DIRECTORY = re.compile(r"(?m)^\s+working-directory:\s*['\"]?([\w./-]+)")
+_HOOK_ROOT = re.compile(r"(?m)^[ \t-]+root:\s*['\"]?([\w./-]+?)/?['\"]?\s*$")
+_HOOK_CONFIGS = frozenset({"lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml"})
+_RECIPE_PREFIX = re.compile(r"(?m)^\t[@+-]+")
 _CHECKOUT = re.compile(r"(?m)^([ ]*)- uses: actions/checkout@[^\n]+\n((?:\1[ ]+[^\n]*\n)*)")
 _CHECKOUT_PATH = re.compile(r"(?m)^\s+path:\s*['\"]?([\w./-]+)")
 _CHECKOUT_REPO = re.compile(r"(?m)^\s+repository:")
@@ -87,7 +90,7 @@ def is_script_candidate(path: str) -> bool:
         file.suffix.casefold() in _SCRIPT_SUFFIXES
         and file.name != "__init__.py"
         and not file.name.endswith(".d.ts")
-        and bool(directories & _SCRIPT_DIRS)
+        and not directories.isdisjoint(_SCRIPT_DIRS)
         and directories.isdisjoint(_FIXTURE_DIRS)
         and not is_test_path(path)
     )
@@ -169,7 +172,7 @@ def _reference_graph(
         )
         targets.discard(item.path)
         if is_test_path(item.path):
-            stem = _stem(item.path, test=True)
+            stem = _test_stem(item.path)
             targets = {path for path in targets if _stem(path) != stem}
         if targets:
             edges[item.path] = targets
@@ -199,9 +202,12 @@ def _reachable_scripts(edges: dict[str, set[str]], candidates: set[str]) -> set[
     return reachable
 
 
-def _stem(path: str, *, test: bool = False) -> str:
-    stem = PurePosixPath(path).stem.casefold()
-    return re.sub(r"[-_.]", "", _TEST_STEM.sub("", stem) if test else stem)
+def _stem(path: str) -> str:
+    return re.sub(r"[-_.]", "", PurePosixPath(path).stem.casefold())
+
+
+def _test_stem(path: str) -> str:
+    return re.sub(r"[-_.]", "", _TEST_STEM.sub("", PurePosixPath(path).stem.casefold()))
 
 
 def _references(
@@ -212,8 +218,10 @@ def _references(
     names: dict[str, set[str]],
     modules: dict[str, set[str]],
 ) -> set[str]:
-    content = referrer.content
     file = PurePosixPath(referrer.path)
+    if file.name.startswith(("Makefile", "GNUmakefile")) or file.suffix == ".mk":
+        referrer = replace(referrer, content=_RECIPE_PREFIX.sub("\t", referrer.content))
+    content = referrer.content
     parents = tuple(parent.as_posix() for parent in file.parents)
     reference_lines = (
         _workflow_reference_lines(content)
@@ -245,13 +253,9 @@ def _literal_references(
 ) -> set[str]:
     content = referrer.content
     file = PurePosixPath(referrer.path)
-    parents = tuple(parent.as_posix() for parent in file.parents)
-    anchors = (parents[0], *(parent for parent in parents[1:] if parent in roots), ".")
+    anchors = _anchors(referrer, roots)
     docker = _docker_copies(content) if "dockerfile" in file.name.casefold() else ()
-    checkout_paths: tuple[str, ...] = ()
-    if _is_workflow(referrer.path, file.suffix):
-        checkout_paths = _checkout_paths(content)
-        anchors += tuple(match[1] for match in _WORKFLOW_DIRECTORY.finditer(content))
+    checkout_paths = _checkout_paths(content) if _is_workflow(referrer.path, file.suffix) else ()
     variables = (
         tuple(match[1] for match in _SCRIPT_DIR_ASSIGNMENT.finditer(content))
         if file.suffix in {".sh", ".bash", ""}
@@ -265,6 +269,21 @@ def _literal_references(
             if posixpath.basename(token) in names:
                 targets.update(_path_matches(token, candidates, anchors, docker, names))
     return targets
+
+
+def _anchors(referrer: TrackedText, roots: set[str]) -> tuple[str, ...]:
+    content = referrer.content
+    file = PurePosixPath(referrer.path)
+    parents = tuple(parent.as_posix() for parent in file.parents)
+    anchors = (parents[0], *(parent for parent in parents[1:] if parent in roots), ".")
+    if _is_workflow(referrer.path, file.suffix):
+        anchors += tuple(match[1] for match in _WORKFLOW_DIRECTORY.finditer(content))
+    if file.name in _HOOK_CONFIGS:
+        anchors += tuple(
+            posixpath.normpath(posixpath.join(parents[0], match[1]))
+            for match in _HOOK_ROOT.finditer(content)
+        )
+    return anchors
 
 
 def _javascript_imports(
@@ -289,7 +308,7 @@ def _path_tokens(
     expanded = _PROJECT_CWD.sub("./", _GITHUB_WORKSPACE.sub("/", expanded))
     for variable in variables:
         expanded = expanded.replace(f"${{{variable}}}/", "./").replace(f"${variable}/", "./")
-    expanded = _SHELL_PATH_ROOT.sub("/", expanded)
+    expanded = _SHELL_PATH_ROOT.sub("", expanded)
     for checkout in checkout_paths:
         expanded = expanded.replace(f"../{checkout}/", "/")
     for token in chain(
@@ -349,8 +368,9 @@ def _path_matches(
 ) -> Iterable[str]:
     for target, source in docker:
         if token == target or token.startswith(target + "/"):
-            mapped = posixpath.normpath(source + token[len(target) :])
-            return _path_matches(mapped, candidates, anchors, (), names)
+            return _path_matches(
+                posixpath.normpath(source + token[len(target) :]), candidates, anchors, (), names
+            )
     if token.startswith("/"):
         path = token.lstrip("/")
         return (path,) if path in candidates else ()
