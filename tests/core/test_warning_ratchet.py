@@ -420,3 +420,20 @@ def test_provenance_rejects_a_baseline_digest_without_its_input_identity(tmp_pat
     assert provenance.baseline is None
     with pytest.raises(TypeError, match="baseline_digest"):
         replace(provenance, baseline_digest="a" * 64)
+
+
+def test_native_terraform_tests_are_always_active_and_never_baselined(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    (root / "iac/tests").mkdir(parents=True)
+    (root / "iac/tests/routing.tftest.hcl").write_text('run "routing" {}\n', encoding="utf-8")
+    _commit(root)
+    report = analyze_repository(RepositoryAnalysisRequest(root=root))
+    assert isinstance(report, FindingsReport)
+    (finding,) = (
+        item
+        for item in report.diagnostics
+        if item.rule_id == "repository/artifacts/terraform-test-files"
+    )
+    baseline = baseline_from_report(report, include_warnings=True)
+    assert finding.fingerprint not in baseline.fingerprints
+    assert finding in check_baseline(report, baseline, include_warnings=True)

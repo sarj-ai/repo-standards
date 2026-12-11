@@ -128,7 +128,18 @@ def complete_repository_analysis(
     if snapshot.manifest.enabled_rules and request.enabled_rule_ids:
         ConfigurationError.fail("manifest enabled_rules cannot be combined with enabled_rule_ids")
     enabled_rules = activated_rule_ids(
-        snapshot.manifest.enabled_rules or request.enabled_rule_ids or policy.default_rule_ids,
+        tuple(
+            dict.fromkeys(
+                (
+                    *(
+                        snapshot.manifest.enabled_rules
+                        or request.enabled_rule_ids
+                        or policy.default_rule_ids
+                    ),
+                    *policy.required_rule_ids,
+                )
+            )
+        ),
         current_rules=frozenset(RuleVersion(rule.rule_id, rule.version) for rule in policy.rules()),
     )
     snapshot = with_rule_inputs(
@@ -155,13 +166,8 @@ def complete_repository_analysis(
         baseline = snapshot.baseline
         if baseline is None:
             BaselineError.fail("selected ratchet baseline was not loaded")
-        try:
-            comparison = classify_baseline(
-                report, baseline, include_warnings=request.include_warnings
-            )
-            regressions = check_baseline_comparison(comparison)
-        except ConfigurationError as error:
-            raise BaselineError(str(error)) from error
+        comparison = classify_baseline(report, baseline, include_warnings=request.include_warnings)
+        regressions = check_baseline_comparison(comparison)
         report = replace(report, ratchet=comparison)
     return RepositoryAnalysis(report, snapshot.baseline, regressions)
 

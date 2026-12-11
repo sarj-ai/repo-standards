@@ -8,6 +8,7 @@ import pytest
 
 from repo_standards.core.canonical import semantic_fingerprint
 from repo_standards.core.engine import apply_exceptions
+from repo_standards.core.errors import ConfigurationError
 from repo_standards.core.models import (
     Component,
     ComponentId,
@@ -1651,6 +1652,30 @@ def test_empty_package_identity_does_not_create_test_ownership(name: str | None)
 )
 def test_terraform_test_files_are_rejected(path: str) -> None:
     assert _rule_ids(_snapshot(path)) == [RuleId("repository/artifacts/terraform-test-files")]
+
+
+def test_terraform_test_files_accept_no_exception() -> None:
+    (finding,) = SarjPolicy.evaluate_repository(
+        _snapshot("iac/tests/routing.tftest.hcl"),
+        enabled_rule_ids=frozenset({RuleId("repository/artifacts/terraform-test-files")}),
+    )
+    assert not finding.baselineable
+    exception = ExceptionRecord(
+        finding.rule_id,
+        finding.component_id,
+        finding.manifest_anchor,
+        semantic_fingerprint(finding),
+        "platform-team",
+        "Retained native test.",
+        "https://github.com/example/repository/issues/1",
+        "2026-12-01",
+        "2026-12-31",
+    )
+    manifest = Manifest(
+        repository_id=RepositoryId("example-repository"), components=(), exceptions=(exception,)
+    )
+    with pytest.raises(ConfigurationError, match="not accepted"):
+        apply_exceptions((finding,), manifest, date(2026, 12, 3))
 
 
 @pytest.mark.parametrize(

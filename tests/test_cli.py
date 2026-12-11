@@ -1519,40 +1519,18 @@ def test_unavailable_rule_cannot_be_explicitly_activated(tmp_path: Path) -> None
     assert "rules are not available" in str(report)
 
 
-@pytest.mark.parametrize(
-    ("selector", "path"),
-    [
-        (
-            "repository/artifacts/terraform-test-files",
-            "iac/tests/routing.tftest.hcl",
-        ),
-    ],
-)
-def test_approved_artifact_rules_block_only_when_enabled(
-    tmp_path: Path, selector: str, path: str
-) -> None:
+def test_native_terraform_tests_block_without_enablement(tmp_path: Path) -> None:
+    path = "iac/tests/routing.tftest.hcl"
     _manifest(tmp_path, GOOD_MANIFEST)
     script = tmp_path / path
     script.parent.mkdir(parents=True)
     script.write_text(".\n", encoding="utf-8")
     _commit_changes(tmp_path)
 
-    disabled = runner.invoke(app, ["check", str(tmp_path), "--format", "json"])
-    enabled = runner.invoke(
-        app,
-        [
-            "check",
-            str(tmp_path),
-            "--enable-rule",
-            selector,
-            "--format",
-            "json",
-        ],
-    )
+    checked = runner.invoke(app, ["check", str(tmp_path), "--format", "json"])
 
-    assert disabled.exit_code == 0
-    assert enabled.exit_code == 1
-    diagnostics = _object_list(_json_object(enabled.stdout)["diagnostics"])
+    assert checked.exit_code == 1
+    diagnostics = _object_list(_json_object(checked.stdout)["diagnostics"])
     assert [item["path"] for item in diagnostics] == [path]
 
 

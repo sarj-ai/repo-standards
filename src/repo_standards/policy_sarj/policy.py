@@ -162,6 +162,7 @@ _EXECUTABLE_SCRIPT_EXTENSIONS = frozenset(
 )
 _PACKAGE_TEST_DIRECTORY_NAMES = frozenset({"spec", "specs", "test", "tests", "__tests__"})
 _SCRIPT_TEST_DIRECTORIES_RULE_ID = RuleId("repository/artifacts/script-test-directories")
+_TERRAFORM_TEST_FILES_RULE_ID = RuleId("repository/artifacts/terraform-test-files")
 CROSS_PACKAGE_DUPLICATES_RULE_ID = RuleId("repository/artifacts/cross-package-duplicates")
 _CONVENTIONAL_OPERATIONAL_ROOTS = frozenset(
     {
@@ -1019,13 +1020,14 @@ RULES = (
         ),
     ),
     Rule(
-        rule_id=RuleId("repository/artifacts/terraform-test-files"),
-        version=2,
+        rule_id=_TERRAFORM_TEST_FILES_RULE_ID,
+        version=3,
         default_severity="error",
         title="Do not commit native Terraform test files",
         description=(
             "Tracked paths ending in .tftest.hcl or .tftest.json are prohibited, "
-            "case-insensitively."
+            "case-insensitively. The rule is always active, cannot be baselined and "
+            "accepts no exception."
         ),
         why=(
             "A separate Terraform-native test harness duplicates setup and review conventions; "
@@ -1033,10 +1035,9 @@ RULES = (
             "infrastructure checks discoverable and consistent."
         ),
         fix=(
-            "Identify each distinct behavior and safety contract the test checks. Before "
-            "deleting it and its invocations, demonstrate that retained or replacement shared "
-            "rendered-plan, provider, or runtime checks reject the same wrong outcomes. "
-            "Passing runs or equal coverage counts alone do not establish equivalence."
+            "Delete the file and its terraform test invocations. Express a needed invariant "
+            "structurally (types, references, for_each keys) or in the shared rendered-plan, "
+            "provider or runtime checks."
         ),
         taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
         examples=(
@@ -1196,7 +1197,7 @@ _RULE_CLASSIFICATION: Mapping[RuleId, RuleClassification] = MappingProxyType(
         RuleId("repository/artifacts/bespoke-iac-verifiers"): RuleClassification.OBJECTIVE,
         RuleId("repository/artifacts/operational-script-tests"): RuleClassification.JUDGMENT,
         _SCRIPT_TEST_DIRECTORIES_RULE_ID: RuleClassification.OBJECTIVE,
-        RuleId("repository/artifacts/terraform-test-files"): RuleClassification.OBJECTIVE,
+        _TERRAFORM_TEST_FILES_RULE_ID: RuleClassification.OBJECTIVE,
         MAKEFILE_GROWTH_RULE_ID: RuleClassification.JUDGMENT,
         RuleId("repository/documentation/placement"): RuleClassification.OBJECTIVE,
         PULL_REQUEST_TEMPLATE_SECTIONS_RULE_ID: RuleClassification.OBJECTIVE,
@@ -1224,7 +1225,7 @@ _RULE_PRECEDENCE: Mapping[RuleId, int] = MappingProxyType(
         RuleId("repository/artifacts/bespoke-iac-verifiers"): 45,
         RuleId("repository/artifacts/operational-script-tests"): 46,
         _SCRIPT_TEST_DIRECTORIES_RULE_ID: 55,
-        RuleId("repository/artifacts/terraform-test-files"): 47,
+        _TERRAFORM_TEST_FILES_RULE_ID: 47,
         MAKEFILE_GROWTH_RULE_ID: 48,
         RuleId("repository/documentation/placement"): 50,
         PULL_REQUEST_TEMPLATE_SECTIONS_RULE_ID: 52,
@@ -1331,6 +1332,36 @@ def _repository_artifact_diagnostics(
         )
     return tuple(
         sorted(diagnostics, key=lambda item: (item.path, item.rule_id, item.manifest_anchor))
+    )
+
+
+def _terraform_test_file_diagnostics(
+    snapshot: RepositorySnapshot, *, rule: Rule
+) -> tuple[Diagnostic, ...]:
+    components = ComponentIndex(snapshot.manifest.components)
+    return tuple(
+        _repository_diagnostic(
+            rule_id=rule.rule_id,
+            component=components.nearest(tracked.path),
+            subject_kind="tracked-terraform-test-file",
+            observed=tracked.path,
+            expected="no tracked .tftest.hcl or .tftest.json filename",
+            message="tracked native Terraform test file is prohibited by repository policy",
+            path=tracked.path,
+            remediation=Remediation(
+                summary="Delete the native Terraform test file and its invocations.",
+                steps=(
+                    (
+                        "Express a needed invariant structurally or in the shared "
+                        "rendered-plan, provider or runtime checks."
+                    ),
+                ),
+                validation=("Rerun repo-standards.",),
+            ),
+            baselineable=False,
+        )
+        for tracked in snapshot.inspection.tracked_files
+        if tracked.path.casefold().endswith(_TERRAFORM_TEST_SUFFIXES)
     )
 
 
@@ -1587,35 +1618,6 @@ def _tracked_artifact_diagnostics(
                     ),
                     validation=(
                         "Run focused tests for retained contracts and rerun repo-standards.",
-                    ),
-                ),
-            )
-        )
-    if path.casefold().endswith(_TERRAFORM_TEST_SUFFIXES):
-        diagnostics.append(
-            _repository_diagnostic(
-                rule_id=RuleId("repository/artifacts/terraform-test-files"),
-                component=component,
-                subject_kind="tracked-terraform-test-file",
-                observed=path,
-                expected="no tracked .tftest.hcl or .tftest.json filename",
-                message="tracked native Terraform test file is prohibited by repository policy",
-                path=path,
-                remediation=Remediation(
-                    summary="Preserve distinct contracts in the shared validation path.",
-                    steps=(
-                        (
-                            "Identify each behavior and safety contract and demonstrate that "
-                            "retained or replacement shared rendered-plan, provider, or runtime "
-                            "checks reject the same wrong outcomes."
-                        ),
-                        "Then delete the tracked Terraform-native test file and its invocations.",
-                    ),
-                    validation=(
-                        (
-                            "Run focused checks for retained contracts and rerun repo-standards; "
-                            "passing runs or equal coverage counts alone do not prove equivalence."
-                        ),
                     ),
                 ),
             )
@@ -2064,6 +2066,7 @@ def _repository_diagnostic(  # ruff: ignore[too-many-arguments] - fields are exp
     message: str,
     path: str,
     remediation: Remediation,
+    baselineable: bool = True,
 ) -> Diagnostic:
     rule = next(item for item in RULES if item.rule_id == rule_id)
     component_id = component.component_id if component is not None else ComponentId("repository")
@@ -2080,6 +2083,7 @@ def _repository_diagnostic(  # ruff: ignore[too-many-arguments] - fields are exp
         path=path,
         manifest_anchor=f"tracked_files.{path}",
         remediation=remediation,
+        baselineable=baselineable,
     )
 
 
@@ -2116,6 +2120,7 @@ class SarjPolicy:
         "repository/artifacts/untyped-javascript",
         "repository/artifacts/bespoke-iac-verifiers",
     )
+    required_rule_ids: ClassVar[tuple[str, ...]] = (_TERRAFORM_TEST_FILES_RULE_ID,)
 
     @staticmethod
     def spec() -> PolicySpec:
@@ -2150,6 +2155,7 @@ class SarjPolicy:
             MODULE_LAYOUT_RULE_ID,
             MAKEFILE_GROWTH_RULE_ID,
             _SCRIPT_TEST_DIRECTORIES_RULE_ID,
+            _TERRAFORM_TEST_FILES_RULE_ID,
             CROSS_PACKAGE_DUPLICATES_RULE_ID,
             UNREFERENCED_SCRIPT_RULE_ID,
         }
@@ -2164,6 +2170,7 @@ class SarjPolicy:
             (MODULE_CLUSTER_RULE_ID, module_cluster_diagnostics),
             (MODULE_LAYOUT_RULE_ID, module_layout_diagnostics),
             (_SCRIPT_TEST_DIRECTORIES_RULE_ID, _script_test_directory_diagnostics),
+            (_TERRAFORM_TEST_FILES_RULE_ID, _terraform_test_file_diagnostics),
             (CROSS_PACKAGE_DUPLICATES_RULE_ID, _cross_package_duplicate_diagnostics),
             (UNREFERENCED_SCRIPT_RULE_ID, unreferenced_script_diagnostics),
         ):
