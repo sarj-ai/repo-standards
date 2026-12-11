@@ -1,6 +1,6 @@
 [project]
 name = "repo-standards"
-version = "8.28.0"
+version = "8.28.1"
 description = "Deterministic pull-request sizing and reviewed repository policy"
 authors = [{ name = "sarj-ai" }]
 license = "MIT"
@@ -46,7 +46,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["uv_build>=0.13.10,<0.14"]
+requires = ["uv_build>=0.13.14,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
@@ -54,7 +54,7 @@ module-name = "repo_standards"
 
 [tool.uv]
 # Checksummed managed-Python catalog from the pinned uv release.
-python-downloads-json-url = "https://raw.githubusercontent.com/astral-sh/uv/e3e7c1eacb980339352a5ad69affcd3b6c206c92/crates/uv-python-managed/download-metadata.json"
+python-downloads-json-url = "https://raw.githubusercontent.com/astral-sh/uv/4cfccfead462cb297673f397d565449fd187d2e2/crates/uv-python-managed/download-metadata.json"
 
 [tool.pytest.ini_options]
 addopts = "-q --import-mode=importlib"
