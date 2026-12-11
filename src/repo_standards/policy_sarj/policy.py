@@ -49,6 +49,18 @@ from .documentation import (
     markdown_only_diagnostics,
     markdown_word_growth_diagnostics,
 )
+from .frontend import (
+    CONFLICTING_FRONTEND_CONFIGS_RULE_ID,
+    LEGACY_STYLESHEETS_RULE_ID,
+    NEXTJS_ROUTE_BOUNDARIES_RULE_ID,
+    NEXTJS_ROUTER_TOPOLOGY_RULE_ID,
+    UNREFERENCED_PUBLIC_ASSETS_RULE_ID,
+    conflicting_frontend_configs_diagnostics,
+    legacy_stylesheets_diagnostics,
+    nextjs_route_boundaries_diagnostics,
+    nextjs_router_topology_diagnostics,
+    unreferenced_public_assets_diagnostics,
+)
 from .images import UNDECLARED_IMAGES_RULE_ID, image_diagnostics
 from .javascript import UNTYPED_JAVASCRIPT_RULE_ID, javascript_diagnostics
 from .local_residue import LOCAL_RESIDUE_RULE_ID, local_residue_diagnostics
@@ -160,6 +172,7 @@ _MANAGED_BASELINE_BASENAMES = frozenset({"diagnostic-baseline.json", "suppressio
 _EXECUTABLE_SCRIPT_EXTENSIONS = frozenset(
     {"bash", "cjs", "cts", "jq", "js", "jsx", "mjs", "mts", "py", "sh", "ts", "tsx", "zsh"}
 )
+_CROSS_PACKAGE_DUPLICATE_EXTENSIONS = _EXECUTABLE_SCRIPT_EXTENSIONS | frozenset({"css", "svg"})
 _PACKAGE_TEST_DIRECTORY_NAMES = frozenset({"spec", "specs", "test", "tests", "__tests__"})
 _SCRIPT_TEST_DIRECTORIES_RULE_ID = RuleId("repository/artifacts/script-test-directories")
 _BESPOKE_VERIFIERS_RULE_ID = RuleId("repository/artifacts/bespoke-iac-verifiers")
@@ -581,16 +594,18 @@ RULES = (
     ),
     Rule(
         rule_id=LOCAL_RESIDUE_RULE_ID,
-        version=3,
+        version=4,
         default_severity="error",
         title="Review tracked caches, backups, logs, coverage data and OS metadata",
         description=(
             "Tracked .pyc, .pyo, .tsbuildinfo, .bak, .orig, .backup, .log and .err filenames, "
             "exact .DS_Store, Thumbs.db, .eslintcache and .coverage basenames, Coverage.py "
             "parallel data filenames, and every path under a _backups, _chats, .firecrawl, "
-            ".pytest_cache or .mypy_cache directory need review as local residue. Matching is "
-            "case-insensitive. Parallel data filenames require the generated hostname, process ID "
-            "and random suffix shape. Other directories grant no exemptions."
+            ".pytest_cache, .mypy_cache, .next, .nuxt, .svelte-kit, .astro, .turbo, .vite, "
+            ".parcel-cache, .tanstack, playwright-report, storybook-static or .nyc_output "
+            "directory need review as local residue. Matching is case-insensitive. Parallel "
+            "data filenames require the generated hostname, process ID and random suffix shape. "
+            "Other directories grant no exemptions."
         ),
         why=(
             "Interpreter bytecode, incremental build or lint state, coverage data and desktop "
@@ -658,6 +673,17 @@ RULES = (
                 language="json",
                 before=_tracked_files_example(".coveragerc", ".coverage.worker.pid4242.Xabc123x"),
                 after=_tracked_files_example(".coveragerc"),
+                expected_severity="error",
+            ),
+            _example(
+                example_id="sarj-artifact-local-residue-frontend-cache",
+                title="Retain source and untrack frontend build cache",
+                language="json",
+                before=_tracked_files_example(
+                    "apps/web/src/app/page.tsx",
+                    "apps/web/.next/build-manifest.json",
+                ),
+                after=_tracked_files_example("apps/web/src/app/page.tsx"),
                 expected_severity="error",
             ),
         ),
@@ -728,14 +754,15 @@ RULES = (
     ),
     Rule(
         rule_id=CROSS_PACKAGE_DUPLICATES_RULE_ID,
-        version=1,
+        version=2,
         default_severity="warning",
         title="Share files copied across packages",
         description=(
             "Warn once per Git blob tracked as a script source (the executable-script "
-            "extensions) under two or more package roots, where a package root is the nearest "
-            "directory holding a tracked package manifest. __init__.py, *.config.* and *.d.ts "
-            "basenames are skipped. Size and generated status are not inspected."
+            "extensions), .css stylesheet or .svg asset under two or more package roots, where "
+            "a package root is the nearest directory holding a tracked package manifest. "
+            "__init__.py, *.config.* and *.d.ts basenames are skipped. Size and generated status "
+            "are not inspected."
         ),
         why=(
             "Byte-identical sources and tests copied between packages must be fixed and "
@@ -1173,6 +1200,200 @@ RULES = (
             ),
         ),
     ),
+    Rule(
+        rule_id=CONFLICTING_FRONTEND_CONFIGS_RULE_ID,
+        version=1,
+        default_severity="error",
+        title="Keep one lockfile and frontend tool config per package root",
+        description=(
+            "Reject directories tracking two or more competing JavaScript lockfiles "
+            "(package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lock, bun.lockb), competing "
+            "ESLint flat and legacy configs, duplicate vite/next/postcss/tailwind configs, or a "
+            "leftover tailwind.config.* in a package whose package.json declares Tailwind CSS v4 "
+            "(tailwindcss major 4, @tailwindcss/postcss or @tailwindcss/vite)."
+        ),
+        why=(
+            "Competing lockfiles and duplicate frontend configs cause non-deterministic installs "
+            "and silent config shadowing; leftover Tailwind JS/TS configs are ignored by v4."
+        ),
+        fix=(
+            "Keep one authoritative lockfile and one config file per tool in each package root. "
+            "For Tailwind CSS v4, migrate theme settings to CSS @theme and delete "
+            "tailwind.config.*."
+        ),
+        taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
+        examples=(
+            _example(
+                example_id="sarj-artifact-conflicting-frontend-configs",
+                title="Keep one package-manager lockfile",
+                language="json",
+                before='{"tracked":["package.json","package-lock.json","yarn.lock"]}',
+                after='{"tracked":["package.json","yarn.lock"]}',
+                expected_severity="error",
+            ),
+            _example(
+                example_id="sarj-artifact-obsolete-tailwind-v4-config",
+                title="Remove obsolete Tailwind v4 JS config",
+                language="json",
+                before=(
+                    '{"tracked":["package.json","tailwind.config.ts"],'
+                    '"files":{"package.json":"{\\"dependencies\\":{\\"tailwindcss\\":\\"^4.0.0\\"}}"}}'
+                ),
+                after=(
+                    '{"tracked":["package.json","src/globals.css"],'
+                    '"files":{"package.json":"{\\"dependencies\\":{\\"tailwindcss\\":\\"^4.0.0\\"}}"}}'
+                ),
+                expected_severity="error",
+            ),
+        ),
+    ),
+    Rule(
+        rule_id=NEXTJS_ROUTER_TOPOLOGY_RULE_ID,
+        version=1,
+        default_severity="error",
+        title="Keep Next.js App Router segments free of collisions and pages drift",
+        description=(
+            "For packages whose tracked package.json declares next, reject App Router segments "
+            "containing both page.* and route.* files and reject legacy Pages Router route files "
+            "under pages/ or src/pages/ (excluding pages/api/) when the package uses App Router. "
+            "Colocated test files inside app/ remain allowed."
+        ),
+        why=(
+            "Co-located page and route handlers fail Next.js builds, and parallel pages/ routes "
+            "alongside app/ create split layouts and routing drift."
+        ),
+        fix=(
+            "Move the route handler to a separate segment (such as api/) and migrate legacy "
+            "pages/ routes into the App Router."
+        ),
+        taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
+        examples=(
+            _example(
+                example_id="sarj-frontend-nextjs-router-topology",
+                title="Separate page and route handler segments",
+                language="json",
+                before=(
+                    '{"tracked":["package.json","src/app/layout.tsx","src/app/error.tsx",'
+                    '"src/app/not-found.tsx","src/app/items/page.tsx","src/app/items/loading.tsx",'
+                    '"src/app/items/error.tsx","src/app/items/route.ts"],'
+                    '"files":{"package.json":"{\\"dependencies\\":{\\"next\\":\\"15.0.0\\"}}"}}'
+                ),
+                after=(
+                    '{"tracked":["package.json","src/app/layout.tsx","src/app/error.tsx",'
+                    '"src/app/not-found.tsx","src/app/items/page.tsx","src/app/items/loading.tsx",'
+                    '"src/app/items/error.tsx","src/app/api/items/route.ts"],'
+                    '"files":{"package.json":"{\\"dependencies\\":{\\"next\\":\\"15.0.0\\"}}"}}'
+                ),
+                expected_severity="error",
+            ),
+        ),
+    ),
+    Rule(
+        rule_id=LEGACY_STYLESHEETS_RULE_ID,
+        version=1,
+        default_severity="warning",
+        title="Avoid legacy CSS preprocessor stylesheets",
+        description=(
+            "Warn for tracked .scss, .sass, .less, .styl and .pcss stylesheets in repositories "
+            "standardized on Tailwind CSS v4 or native CSS. Matching is case-insensitive and "
+            "supports baseline ratcheting and dated exceptions."
+        ),
+        why=(
+            "Legacy preprocessors add extra build dependencies and diverge from native CSS "
+            "variables, nesting and Tailwind v4 design tokens."
+        ),
+        fix=(
+            "Migrate preprocessor styles to native CSS or Tailwind v4 utilities, or record a "
+            "baseline or dated exception for intentionally retained stylesheets."
+        ),
+        taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
+        examples=(
+            _example(
+                example_id="sarj-artifact-legacy-stylesheets",
+                title="Use native CSS instead of SCSS",
+                language="text",
+                before="src/styles/theme.scss",
+                after="src/styles/theme.css",
+                expected_severity="warning",
+            ),
+        ),
+    ),
+    Rule(
+        rule_id=NEXTJS_ROUTE_BOUNDARIES_RULE_ID,
+        version=1,
+        default_severity="warning",
+        title="Provide Next.js App Router root and segment boundaries",
+        description=(
+            "For Next.js packages with an App Router root layout, warn when the App Router root "
+            "lacks error.* or not-found.*, or when a top-level route segment with page.* lacks "
+            "loading.* or error.*. Private _-prefixed folders are ignored."
+        ),
+        why=(
+            "Missing root and segment boundaries cause unhandled errors to collapse the entire "
+            "application shell and leave data-fetching navigations without loading states."
+        ),
+        fix=(
+            "Add root error.tsx and not-found.tsx alongside layout.tsx, and add segment "
+            "loading.tsx and error.tsx files reusing the app's shared error boundary."
+        ),
+        taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
+        examples=(
+            _example(
+                example_id="sarj-frontend-nextjs-route-boundaries",
+                title="Add root error, not-found, and segment boundaries",
+                language="json",
+                before=(
+                    '{"tracked":["package.json","src/app/layout.tsx","src/app/not-found.tsx"],'
+                    '"files":{"package.json":"{\\"dependencies\\":{\\"next\\":\\"15.0.0\\"}}"}}'
+                ),
+                after=(
+                    '{"tracked":["package.json","src/app/layout.tsx","src/app/error.tsx",'
+                    '"src/app/not-found.tsx"],'
+                    '"files":{"package.json":"{\\"dependencies\\":{\\"next\\":\\"15.0.0\\"}}"}}'
+                ),
+                expected_severity="warning",
+            ),
+        ),
+    ),
+    Rule(
+        rule_id=UNREFERENCED_PUBLIC_ASSETS_RULE_ID,
+        version=1,
+        default_severity="warning",
+        title="Keep tracked public assets referenced",
+        description=(
+            "Warn for tracked files under public/ that have no literal path reference or "
+            "dynamic directory prefix reference in tracked text files outside the asset itself "
+            "and policy manifests. Standard browser/crawler files (favicon*, robots.txt, "
+            "sitemap*.xml, manifest.*, site.webmanifest, _headers, _redirects, .well-known/**, "
+            "apple-touch-icon*, og-*, sw.js, mockServiceWorker.js) and linguist-generated files "
+            "are excluded."
+        ),
+        why=(
+            "Unreferenced static files under public/ remain publicly served at runtime, bloat "
+            "deployments and mislead maintainers about active brand or UI assets."
+        ),
+        fix=(
+            "Delete unused files from public/ or reference them explicitly from source or "
+            "configuration. Record externally fetched assets with a dated exception."
+        ),
+        taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
+        examples=(
+            _example(
+                example_id="sarj-artifact-unreferenced-public-assets",
+                title="Reference a tracked public image from source",
+                language="json",
+                before=(
+                    '{"tracked":["public/brand.txt","src/app.tsx"],'
+                    '"files":{"src/app.tsx":"export const title = \\"App\\";"}}'
+                ),
+                after=(
+                    '{"tracked":["public/brand.txt","src/app.tsx"],'
+                    '"files":{"src/app.tsx":"export const url = \\"/brand.txt\\";"}}'
+                ),
+                expected_severity="warning",
+            ),
+        ),
+    ),
 )
 
 _RULE_CLASSIFICATION: Mapping[RuleId, RuleClassification] = MappingProxyType(
@@ -1191,6 +1412,11 @@ _RULE_CLASSIFICATION: Mapping[RuleId, RuleClassification] = MappingProxyType(
         UNDECLARED_IMAGES_RULE_ID: RuleClassification.OBJECTIVE,
         CROSS_PACKAGE_DUPLICATES_RULE_ID: RuleClassification.JUDGMENT,
         UNREFERENCED_SCRIPT_RULE_ID: RuleClassification.JUDGMENT,
+        CONFLICTING_FRONTEND_CONFIGS_RULE_ID: RuleClassification.OBJECTIVE,
+        NEXTJS_ROUTER_TOPOLOGY_RULE_ID: RuleClassification.OBJECTIVE,
+        LEGACY_STYLESHEETS_RULE_ID: RuleClassification.JUDGMENT,
+        NEXTJS_ROUTE_BOUNDARIES_RULE_ID: RuleClassification.JUDGMENT,
+        UNREFERENCED_PUBLIC_ASSETS_RULE_ID: RuleClassification.JUDGMENT,
         RuleId("repository/artifacts/terraform-examples"): RuleClassification.OBJECTIVE,
         RuleId("repository/artifacts/schema-derived-config-examples"): RuleClassification.JUDGMENT,
         RuleId("repository/artifacts/unmanaged-lint-baselines"): RuleClassification.JUDGMENT,
@@ -1219,6 +1445,11 @@ _RULE_PRECEDENCE: Mapping[RuleId, int] = MappingProxyType(
         UNDECLARED_IMAGES_RULE_ID: 54,
         CROSS_PACKAGE_DUPLICATES_RULE_ID: 65,
         UNREFERENCED_SCRIPT_RULE_ID: 66,
+        CONFLICTING_FRONTEND_CONFIGS_RULE_ID: 67,
+        NEXTJS_ROUTER_TOPOLOGY_RULE_ID: 68,
+        LEGACY_STYLESHEETS_RULE_ID: 69,
+        NEXTJS_ROUTE_BOUNDARIES_RULE_ID: 70,
+        UNREFERENCED_PUBLIC_ASSETS_RULE_ID: 71,
         RuleId("repository/artifacts/terraform-examples"): 40,
         RuleId("repository/artifacts/schema-derived-config-examples"): 44,
         RuleId("repository/artifacts/unmanaged-lint-baselines"): 64,
@@ -1262,6 +1493,22 @@ _RULE_EVIDENCE: Mapping[RuleId, Literal["declared", "verified", "external"]] = M
 _RULE_UPSTREAM: Mapping[RuleId, tuple[str, ...]] = MappingProxyType(
     {
         UNREFERENCED_SCRIPT_RULE_ID: ("Git tracked-tree inventory", "tracked reference graph"),
+        UNREFERENCED_PUBLIC_ASSETS_RULE_ID: (
+            "Git tracked-tree inventory",
+            "tracked public asset reference graph",
+        ),
+        CONFLICTING_FRONTEND_CONFIGS_RULE_ID: (
+            "Git tracked-tree inventory",
+            "package.json manifest declarations",
+        ),
+        NEXTJS_ROUTER_TOPOLOGY_RULE_ID: (
+            "Git tracked-tree inventory",
+            "Next.js App Router file-system routing",
+        ),
+        NEXTJS_ROUTE_BOUNDARIES_RULE_ID: (
+            "Git tracked-tree inventory",
+            "Next.js App Router error and loading conventions",
+        ),
         UNDECLARED_IMAGES_RULE_ID: ("Git tracked-tree inventory", "repository image declarations"),
         MODULE_CLUSTER_RULE_ID: (
             "Git tracked-tree inventory",
@@ -1293,7 +1540,7 @@ RULE_GOVERNANCE = tuple(
 POLICY_SPEC = PolicySpec(
     schema_version=2,
     policy_id=PolicyId("sarj"),
-    policy_version=58,
+    policy_version=59,
     profile_id=PROFILE_ID,
     title="Sarj repository standard",
     component_kinds=tuple(kind.value for kind in ComponentKind),
@@ -1417,7 +1664,7 @@ def _cross_package_duplicate_diagnostics(
     for tracked in sorted(snapshot.inspection.tracked_files, key=lambda item: item.path):
         path = PurePosixPath(tracked.path.casefold())
         if (
-            path.suffix.lstrip(".") not in _EXECUTABLE_SCRIPT_EXTENSIONS
+            path.suffix.lstrip(".") not in _CROSS_PACKAGE_DUPLICATE_EXTENSIONS
             or path.name == "__init__.py"
             or ".config." in path.name
             or path.name.endswith(".d.ts")
@@ -2163,6 +2410,11 @@ class SarjPolicy:
             _TERRAFORM_TEST_FILES_RULE_ID,
             CROSS_PACKAGE_DUPLICATES_RULE_ID,
             UNREFERENCED_SCRIPT_RULE_ID,
+            CONFLICTING_FRONTEND_CONFIGS_RULE_ID,
+            NEXTJS_ROUTER_TOPOLOGY_RULE_ID,
+            LEGACY_STYLESHEETS_RULE_ID,
+            NEXTJS_ROUTE_BOUNDARIES_RULE_ID,
+            UNREFERENCED_PUBLIC_ASSETS_RULE_ID,
         }
         diagnostics = _repository_artifact_diagnostics(snapshot) if enabled - separate_rules else ()
         diagnostics += _documentation_diagnostics(snapshot, enabled)
@@ -2178,6 +2430,11 @@ class SarjPolicy:
             (_TERRAFORM_TEST_FILES_RULE_ID, _terraform_test_file_diagnostics),
             (CROSS_PACKAGE_DUPLICATES_RULE_ID, _cross_package_duplicate_diagnostics),
             (UNREFERENCED_SCRIPT_RULE_ID, unreferenced_script_diagnostics),
+            (CONFLICTING_FRONTEND_CONFIGS_RULE_ID, conflicting_frontend_configs_diagnostics),
+            (NEXTJS_ROUTER_TOPOLOGY_RULE_ID, nextjs_router_topology_diagnostics),
+            (LEGACY_STYLESHEETS_RULE_ID, legacy_stylesheets_diagnostics),
+            (NEXTJS_ROUTE_BOUNDARIES_RULE_ID, nextjs_route_boundaries_diagnostics),
+            (UNREFERENCED_PUBLIC_ASSETS_RULE_ID, unreferenced_public_assets_diagnostics),
         ):
             if rule_id in enabled:
                 diagnostics += evaluate(snapshot, rule=_rule(rule_id))

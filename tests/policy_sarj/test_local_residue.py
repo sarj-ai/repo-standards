@@ -117,6 +117,18 @@ def _findings(snapshot: RepositorySnapshot) -> tuple[Diagnostic, ...]:
         pytest.param("demos/app/_backups/scenario.json", id="backup-directory"),
         pytest.param("demos/app/_Chats/1.json", id="chat-export-directory"),
         pytest.param("demos/app/.firecrawl/page.md", id="crawl-cache-directory"),
+        pytest.param("apps/web/.next/server/app/page.js", id="nextjs-build-cache"),
+        pytest.param("apps/web/.nuxt/nuxt.d.ts", id="nuxt-build-cache"),
+        pytest.param("apps/web/.svelte-kit/generated/root.svelte", id="sveltekit-build-cache"),
+        pytest.param("apps/site/.astro/content.d.ts", id="astro-build-cache"),
+        pytest.param(".turbo/runs/abc.json", id="turbo-cache"),
+        pytest.param("apps/web/node_modules/.vite/deps/react.js", id="vite-cache"),
+        pytest.param("apps/web/.parcel-cache/data", id="parcel-cache"),
+        pytest.param("apps/web/.tanstack/start/build.json", id="tanstack-cache"),
+        pytest.param("apps/web/playwright-report/index.html", id="playwright-report"),
+        pytest.param("apps/ui/storybook-static/index.html", id="storybook-static"),
+        pytest.param("apps/web/.nyc_output/coverage.json", id="nyc-output"),
+        pytest.param("apps/web/.NEXT/trace", id="nextjs-build-cache-uppercase"),
     ],
 )
 def test_cache_and_metadata_conventions_require_review(path: str) -> None:
@@ -124,7 +136,7 @@ def test_cache_and_metadata_conventions_require_review(path: str) -> None:
     assert len(findings) == 1
     finding = findings[0]
     assert finding.path == finding.observed == path
-    assert finding.rule_version == 3
+    assert finding.rule_version == 4
     assert finding.severity == "error"
     assert finding.evidence_level == "verified"
     assert finding.location is not None
@@ -179,6 +191,8 @@ def test_cache_and_metadata_conventions_require_review(path: str) -> None:
         ),
         pytest.param("notes/.pytest_cache", id="pytest-directory-name-as-file"),
         pytest.param("notes/_backups", id="residue-directory-name-as-file"),
+        pytest.param("apps/web/.next", id="nextjs-directory-name-as-file"),
+        pytest.param("apps/web/my.next/page.js", id="nextjs-directory-suffix"),
         pytest.param("build/run.out", id="generic-output-data"),
     ],
 )

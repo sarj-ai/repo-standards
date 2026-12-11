@@ -1567,7 +1567,7 @@ def test_manifest_enabled_rules_are_the_single_activation_source(tmp_path: Path)
 @pytest.mark.parametrize(
     ("rule", "files", "version"),
     [
-        ("repository/artifacts/local-residue", {"cache.pyc": "inert fixture"}, 3),
+        ("repository/artifacts/local-residue", {"cache.pyc": "inert fixture"}, 4),
         ("repository/artifacts/schema-derived-config-examples", {".env.example": ""}, 3),
         (
             "repository/terraform/module-layout",

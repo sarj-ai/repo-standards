@@ -18,8 +18,12 @@ export interface RuleExampleView {
 const DESCRIPTIONS = {
   "repository/artifacts/bespoke-iac-verifiers":
     "Keep verifiers in owned tools.",
+  "repository/artifacts/conflicting-frontend-configs":
+    "Keep one lockfile and frontend config per package root.",
   "repository/artifacts/cross-package-duplicates":
     "Share files copied across packages.",
+  "repository/artifacts/legacy-stylesheets":
+    "Use native CSS or Tailwind instead of legacy preprocessors.",
   "repository/artifacts/local-residue":
     "Review tracked caches, backups and logs.",
   "repository/artifacts/makefile-growth":
@@ -39,6 +43,8 @@ const DESCRIPTIONS = {
     "Declare each tracked image’s purpose.",
   "repository/artifacts/unmanaged-lint-baselines":
     "Keep lint debt in managed baselines.",
+  "repository/artifacts/unreferenced-public-assets":
+    "Keep tracked public assets referenced.",
   "repository/artifacts/unreferenced-script":
     "Connect scripts to tracked callers.",
   "repository/artifacts/untyped-javascript":
@@ -56,6 +62,10 @@ const DESCRIPTIONS = {
   "repository/documentation/placement": "Keep Markdown in owned locations.",
   "repository/documentation/pull-request-template-sections":
     "Include required PR template headings.",
+  "repository/frontend/nextjs-route-boundaries":
+    "Provide Next.js App Router root and segment boundaries.",
+  "repository/frontend/nextjs-router-topology":
+    "Avoid Next.js App Router collisions and pages drift.",
   "repository/terraform/module-cluster":
     "Review cohesion behind Terraform filename clusters.",
   "repository/terraform/module-layout":
