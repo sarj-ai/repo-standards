@@ -157,10 +157,42 @@ def test_cross_package_duplicates_emit_one_warning_per_blob() -> None:
     )
     assert len(findings) == 1
     assert findings[0].path == "apps/a/src/retry-copy.ts"
+    assert findings[0].rule_version == 2
     assert findings[0].severity == "warning"
     assert findings[0].observed == (
         "apps/a/src/retry-copy.ts, apps/b/src/retry.ts, apps/c/src/retry.ts"
     )
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        pytest.param("apps/a/src/tokens.css", "apps/b/src/tokens.css", id="css-stylesheet"),
+        pytest.param("apps/a/public/logo.svg", "apps/b/public/logo.svg", id="svg-asset"),
+    ],
+)
+def test_cross_package_duplicates_flag_identical_css_and_svg_assets(
+    first: str, second: str
+) -> None:
+    manifests = ("apps/a/package.json", "apps/b/package.json")
+    paths = (first, second)
+    snapshot = _with_shared_blob(
+        _snapshot(
+            *manifests,
+            *paths,
+            packages=tuple(
+                _root_package("npm", path, None, workspace_root=False) for path in manifests
+            ),
+        ),
+        paths,
+    )
+    findings = SarjPolicy.evaluate_repository(
+        snapshot,
+        enabled_rule_ids=frozenset({RuleId("repository/artifacts/cross-package-duplicates")}),
+    )
+    assert len(findings) == 1
+    assert findings[0].path == first
+    assert findings[0].observed == f"{first}, {second}"
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from itertools import batched
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 from repo_standards.core.errors import ConfigurationError
@@ -20,6 +21,7 @@ from repo_standards.core.models import (
     MakefileComparison,
     MakefileMetric,
     MigrationComparison,
+    PublicAssetReferenceEvidence,
     ScriptReferenceEvidence,
     TrackedFileEvidence,
     TrackedText,
@@ -35,6 +37,14 @@ from repo_standards.policy_sarj.documentation import (
     MARKDOWN_ONLY_RULE_ID,
     MARKDOWN_WORD_GROWTH_RULE_ID,
     is_make_source,
+)
+from repo_standards.policy_sarj.frontend import (
+    CONFLICTING_FRONTEND_CONFIGS_RULE_ID,
+    NEXTJS_ROUTE_BOUNDARIES_RULE_ID,
+    NEXTJS_ROUTER_TOPOLOGY_RULE_ID,
+    UNREFERENCED_PUBLIC_ASSETS_RULE_ID,
+    is_public_asset_candidate,
+    is_public_asset_referrer,
 )
 from repo_standards.policy_sarj.makefiles import (
     MAKEFILE_GROWTH_RULE_ID,
@@ -58,7 +68,7 @@ from repo_standards.policy_sarj.scripts import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
     from datetime import date
     from pathlib import Path
 
@@ -86,23 +96,35 @@ class _EmptyComparisonBase:
 type _ComparisonBase = _ExistingComparisonBase | _EmptyComparisonBase
 
 
+_PACKAGE_MANIFEST_RULES = frozenset(
+    {
+        CONFLICTING_FRONTEND_CONFIGS_RULE_ID,
+        NEXTJS_ROUTER_TOPOLOGY_RULE_ID,
+        NEXTJS_ROUTE_BOUNDARIES_RULE_ID,
+    }
+)
+
+
 def with_tracked_texts(
     root: Path, snapshot: RepositorySnapshot, *, enabled_rules: frozenset[RuleVersion]
 ) -> RepositorySnapshot:
     enabled = {item.rule_id for item in enabled_rules}
-    if enabled.isdisjoint({LOCAL_LINKS_RULE_ID, MAKE_TARGETS_RULE_ID}):
+    needs_markdown = not enabled.isdisjoint({LOCAL_LINKS_RULE_ID, MAKE_TARGETS_RULE_ID})
+    needs_package_json = not enabled.isdisjoint(_PACKAGE_MANIFEST_RULES)
+    if not needs_markdown and not needs_package_json:
         return snapshot
     provenance = snapshot.provenance
     if provenance.mode == "worktree":
         ConfigurationError.fail(
-            "Markdown link and command checks require an exact Git tree or index"
+            "Markdown, Make, and package-manifest checks require an exact Git tree or index"
         )
     identity = GitIdentity(provenance.source_revision, provenance.tree_digest, provenance.mode)
     paths = tuple(
         item.path
         for item in snapshot.inspection.tracked_files
-        if item.path.endswith(".md")
+        if (needs_markdown and item.path.endswith(".md"))
         or (MAKE_TARGETS_RULE_ID in enabled and is_make_source(item.path))
+        or (needs_package_json and item.path.rpartition("/")[2] == "package.json")
     )
     pages = tuple(
         TrackedText(item.path, item.content.decode("utf-8", errors="replace"))
@@ -372,8 +394,8 @@ def _with_migration_content_evidence(
     paths = tuple(sorted(changed | candidates))
     flagged: set[str] = set()
     dbmate_paths: set[str] = set()
-    for start in range(0, len(paths), _BLOB_BATCH):
-        blobs = read_tracked_blob_contents(root, paths[start : start + _BLOB_BATCH], identity=head)
+    for batch in batched(paths, _BLOB_BATCH, strict=False):
+        blobs = read_tracked_blob_contents(root, tuple(batch), identity=head)
         flagged.update(
             item.path
             for item in blobs
@@ -473,35 +495,97 @@ def with_rule_inputs(
         root, snapshot, enabled_rules=enabled_rules, base_revision=base_revision
     )
     snapshot = with_tracked_texts(root, snapshot, enabled_rules=enabled_rules)
-    if any(item.rule_id == UNREFERENCED_SCRIPT_RULE_ID for item in enabled_rules):
-        return _with_script_references(root, snapshot)
+    needs_scripts = any(item.rule_id == UNREFERENCED_SCRIPT_RULE_ID for item in enabled_rules)
+    needs_public_assets = any(
+        item.rule_id == UNREFERENCED_PUBLIC_ASSETS_RULE_ID for item in enabled_rules
+    )
+    if needs_scripts or needs_public_assets:
+        return _with_reference_evidence(
+            root,
+            snapshot,
+            include_scripts=needs_scripts,
+            include_public_assets=needs_public_assets,
+        )
     return snapshot
 
 
-def _with_script_references(root: Path, snapshot: RepositorySnapshot) -> RepositorySnapshot:
+def _with_reference_evidence(
+    root: Path,
+    snapshot: RepositorySnapshot,
+    *,
+    include_scripts: bool,
+    include_public_assets: bool,
+) -> RepositorySnapshot:
     provenance = snapshot.provenance
     if provenance.mode == "worktree":
-        ConfigurationError.fail("Script references require an exact Git tree or index")
+        ConfigurationError.fail("Reference checks require an exact Git tree or index")
     identity = GitIdentity(provenance.source_revision, provenance.tree_digest, provenance.mode)
     paths = tuple(item.path for item in snapshot.inspection.tracked_files)
-    candidates = tuple(path for path in paths if is_script_candidate(path))
+    source = "--cached" if identity.mode == "git-index" else f"--source={identity.tree_digest}"
+
+    script_candidates = (
+        _non_generated_candidates(root, source=source, paths=paths, predicate=is_script_candidate)
+        if include_scripts
+        else ()
+    )
+    asset_candidates = (
+        _non_generated_candidates(
+            root, source=source, paths=paths, predicate=is_public_asset_candidate
+        )
+        if include_public_assets
+        else ()
+    )
+    if not script_candidates and not asset_candidates:
+        return snapshot
+
+    referrers = tuple(
+        path
+        for path in paths
+        if (script_candidates and is_script_referrer(path))
+        or (asset_candidates and is_public_asset_referrer(path))
+    )
+    texts = _read_referrer_texts(root, referrers, identity=identity)
+    return replace(
+        snapshot,
+        script_references=(
+            ScriptReferenceEvidence(script_candidates, texts)
+            if script_candidates
+            else snapshot.script_references
+        ),
+        public_asset_references=(
+            PublicAssetReferenceEvidence(asset_candidates, texts)
+            if asset_candidates
+            else snapshot.public_asset_references
+        ),
+    )
+
+
+def _non_generated_candidates(
+    root: Path,
+    *,
+    source: str,
+    paths: tuple[str, ...],
+    predicate: Callable[[str], bool],
+) -> tuple[str, ...]:
+    raw = tuple(path for path in paths if predicate(path))
+    if not raw:
+        return ()
     generated = attribute_paths(
         root,
-        source="--cached" if identity.mode == "git-index" else f"--source={identity.tree_digest}",
-        paths=candidates,
+        source=source,
+        paths=raw,
         attribute="linguist-generated",
         values=frozenset({b"set", b"true"}),
     )
-    candidates = tuple(path for path in candidates if path not in generated)
-    if not candidates:
-        return snapshot
-    referrers = tuple(path for path in paths if is_script_referrer(path))
-    texts = tuple(
+    return tuple(path for path in raw if path not in generated)
+
+
+def _read_referrer_texts(
+    root: Path, referrers: tuple[str, ...], *, identity: GitIdentity
+) -> tuple[TrackedText, ...]:
+    return tuple(
         TrackedText(blob.path, blob.content.decode("utf-8", errors="replace"))
-        for start in range(0, len(referrers), _BLOB_BATCH)
-        for blob in read_tracked_blob_contents(
-            root, referrers[start : start + _BLOB_BATCH], identity=identity
-        )
+        for batch in batched(referrers, _BLOB_BATCH, strict=False)
+        for blob in read_tracked_blob_contents(root, tuple(batch), identity=identity)
         if b"\0" not in blob.content
     )
-    return replace(snapshot, script_references=ScriptReferenceEvidence(candidates, texts))

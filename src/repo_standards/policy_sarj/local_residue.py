@@ -21,9 +21,25 @@ LOCAL_RESIDUE_RULE_ID = RuleId("repository/artifacts/local-residue")
 _RESIDUE_SUFFIXES = (".pyc", ".pyo", ".tsbuildinfo", ".bak", ".orig", ".backup", ".log", ".err")
 _STATE_BASENAMES = frozenset({".ds_store", "thumbs.db", ".eslintcache", ".coverage"})
 _RESIDUE_DIRECTORIES = frozenset(
-    {"_backups", "_chats", ".firecrawl", ".pytest_cache", ".mypy_cache"}
+    {
+        "_backups",
+        "_chats",
+        ".astro",
+        ".firecrawl",
+        ".mypy_cache",
+        ".next",
+        ".nuxt",
+        ".nyc_output",
+        ".parcel-cache",
+        ".pytest_cache",
+        ".svelte-kit",
+        ".tanstack",
+        ".turbo",
+        ".vite",
+        "playwright-report",
+        "storybook-static",
+    }
 )
-# Coverage.py used a numeric or tagged random suffix before adding the pid marker and data hash.
 _PARALLEL_COVERAGE_BASENAME = re.compile(
     r"\.coverage\.(?:"
     r"(?:[a-z0-9_-]+\.)+[0-9]+\.(?:[0-9]{6}|x[a-z]{6}x)"
