@@ -162,6 +162,7 @@ _EXECUTABLE_SCRIPT_EXTENSIONS = frozenset(
 )
 _PACKAGE_TEST_DIRECTORY_NAMES = frozenset({"spec", "specs", "test", "tests", "__tests__"})
 _SCRIPT_TEST_DIRECTORIES_RULE_ID = RuleId("repository/artifacts/script-test-directories")
+_BESPOKE_VERIFIERS_RULE_ID = RuleId("repository/artifacts/bespoke-iac-verifiers")
 _TERRAFORM_TEST_FILES_RULE_ID = RuleId("repository/artifacts/terraform-test-files")
 CROSS_PACKAGE_DUPLICATES_RULE_ID = RuleId("repository/artifacts/cross-package-duplicates")
 _CONVENTIONAL_OPERATIONAL_ROOTS = frozenset(
@@ -902,8 +903,8 @@ RULES = (
         ),
     ),
     Rule(
-        rule_id=RuleId("repository/artifacts/bespoke-iac-verifiers"),
-        version=7,
+        rule_id=_BESPOKE_VERIFIERS_RULE_ID,
+        version=8,
         default_severity="error",
         title="Do not commit bespoke verifier scripts",
         description=(
@@ -911,7 +912,8 @@ RULES = (
             "basenames beginning with verify require objective source, test, script, bin, or "
             "component ownership, including at the repository root. Operational placement "
             "remains prohibited except for conventional source inside an objectively owned "
-            "tool or harness."
+            "tool or harness. The rule is always active, cannot be baselined and accepts no "
+            "exception."
         ),
         why=(
             "Repository-specific verifier entrypoints create parallel validation paths that "
@@ -987,13 +989,14 @@ RULES = (
     ),
     Rule(
         rule_id=_SCRIPT_TEST_DIRECTORIES_RULE_ID,
-        version=1,
+        version=2,
         default_severity="error",
         title="Keep test code out of script test directories",
         description=(
             "Prohibit script-language source under scripts/{test,tests,spec,specs,__tests__}, "
             "including nested roots and support files, case-insensitively. Documentation and "
-            "data remain allowed. Exact-content fingerprints bind legacy baselines."
+            "data remain allowed. The rule is always active, cannot be baselined and accepts "
+            "no exception."
         ),
         why=(
             "An explicit directory policy prevents a growing parallel script-test suite. "
@@ -1003,10 +1006,7 @@ RULES = (
         fix=(
             "Reuse native lint, type, build, plan or smoke checks when they establish a one-off "
             "change's contract. Put distinct durable coverage in its owning package or shared "
-            "policy suite. Retain legacy safety coverage through a reviewed exact-content "
-            "baseline or exception. Delete tests only when their contracts are retired or "
-            "retained coverage rejects the same wrong outcomes; renaming duplicates "
-            "is not remediation."
+            "policy suite. Renaming duplicates is not remediation."
         ),
         taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
         examples=(
@@ -1194,7 +1194,7 @@ _RULE_CLASSIFICATION: Mapping[RuleId, RuleClassification] = MappingProxyType(
         RuleId("repository/artifacts/terraform-examples"): RuleClassification.OBJECTIVE,
         RuleId("repository/artifacts/schema-derived-config-examples"): RuleClassification.JUDGMENT,
         RuleId("repository/artifacts/unmanaged-lint-baselines"): RuleClassification.JUDGMENT,
-        RuleId("repository/artifacts/bespoke-iac-verifiers"): RuleClassification.OBJECTIVE,
+        _BESPOKE_VERIFIERS_RULE_ID: RuleClassification.OBJECTIVE,
         RuleId("repository/artifacts/operational-script-tests"): RuleClassification.JUDGMENT,
         _SCRIPT_TEST_DIRECTORIES_RULE_ID: RuleClassification.OBJECTIVE,
         _TERRAFORM_TEST_FILES_RULE_ID: RuleClassification.OBJECTIVE,
@@ -1222,7 +1222,7 @@ _RULE_PRECEDENCE: Mapping[RuleId, int] = MappingProxyType(
         RuleId("repository/artifacts/terraform-examples"): 40,
         RuleId("repository/artifacts/schema-derived-config-examples"): 44,
         RuleId("repository/artifacts/unmanaged-lint-baselines"): 64,
-        RuleId("repository/artifacts/bespoke-iac-verifiers"): 45,
+        _BESPOKE_VERIFIERS_RULE_ID: 45,
         RuleId("repository/artifacts/operational-script-tests"): 46,
         _SCRIPT_TEST_DIRECTORIES_RULE_ID: 55,
         _TERRAFORM_TEST_FILES_RULE_ID: 47,
@@ -1397,13 +1397,13 @@ def _script_test_directory_diagnostics(
                     steps=(
                         "Identify the wrong outcome and whether existing checks reject it.",
                         "A one-off change alone does not require a unit test.",
-                        "Retain safety coverage until retired or equivalently covered.",
-                        "Review exact-content baselines or exceptions for required legacy changes.",
+                        "Move distinct durable coverage to its owning package or shared suite.",
                     ),
                     validation=(
                         "Run the owning checks and rerun repo-standards on the selected Git tree.",
                     ),
                 ),
+                baselineable=False,
             )
         )
     return tuple(sorted(diagnostics, key=lambda item: item.path))
@@ -1563,7 +1563,7 @@ def _tracked_artifact_diagnostics(
     if is_bespoke_verifier:
         diagnostics.append(
             _repository_diagnostic(
-                rule_id=RuleId("repository/artifacts/bespoke-iac-verifiers"),
+                rule_id=_BESPOKE_VERIFIERS_RULE_ID,
                 component=component,
                 subject_kind="tracked-bespoke-iac-verifier",
                 observed=path,
@@ -1590,6 +1590,7 @@ def _tracked_artifact_diagnostics(
                         "Run focused checks for the retained contracts and rerun repo-standards.",
                     ),
                 ),
+                baselineable=False,
             )
         )
     elif is_operational_script_test:
@@ -2120,7 +2121,11 @@ class SarjPolicy:
         "repository/artifacts/untyped-javascript",
         "repository/artifacts/bespoke-iac-verifiers",
     )
-    required_rule_ids: ClassVar[tuple[str, ...]] = (_TERRAFORM_TEST_FILES_RULE_ID,)
+    required_rule_ids: ClassVar[tuple[str, ...]] = (
+        _BESPOKE_VERIFIERS_RULE_ID,
+        _SCRIPT_TEST_DIRECTORIES_RULE_ID,
+        _TERRAFORM_TEST_FILES_RULE_ID,
+    )
 
     @staticmethod
     def spec() -> PolicySpec:

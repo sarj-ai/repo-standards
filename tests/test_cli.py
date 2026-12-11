@@ -16,10 +16,9 @@ from typer.testing import CliRunner
 from repo_standards.catalog import build_catalog
 from repo_standards.cli import app
 from repo_standards.core.canonical import semantic_fingerprint
-from repo_standards.core.models import Diagnostic, RepositorySnapshot, RuleId
+from repo_standards.core.models import RuleId
 from repo_standards.core.outcome import IncompleteCommand, JSONValue
 from repo_standards.github_review_policy import GitHubRepositoryId, trusted_manifest
-from repo_standards.policy_sarj import policy as sarj_policy
 from repo_standards.repository import RepositoryAnalysisRequest, analyze_repository
 
 
@@ -1624,9 +1623,7 @@ def test_promoted_contracts_block_cli_without_changing_finding_identity(
         )
 
 
-def test_cli_and_api_skip_unselected_artifact_evaluation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_cli_and_api_report_only_selected_and_required_artifact_rules(tmp_path: Path) -> None:
     manifest = GOOD_MANIFEST.replace(
         'repository_id = "example-repository"',
         'repository_id = "example-repository"\n'
@@ -1634,14 +1631,10 @@ def test_cli_and_api_skip_unselected_artifact_evaluation(
     )
     _manifest(tmp_path, manifest)
     (tmp_path / "cache.pyc").write_bytes(b"inert tracked fixture")
+    (tmp_path / ".github/scripts").mkdir(parents=True)
+    (tmp_path / ".github/scripts/deploy.test.mts").write_text("export {};\n", encoding="utf-8")
     _commit_changes(tmp_path)
 
-    def unselected_artifacts(_snapshot: RepositorySnapshot) -> tuple[Diagnostic, ...]:
-        pytest.fail("Unselected artifact traversal must not run.")
-
-    monkeypatch.setattr(  # sarj-noqa: SARJ445 -- Spy on unused evaluator; keep CLI/API oracle.
-        sarj_policy, "_repository_artifact_diagnostics", unselected_artifacts
-    )
     api = analyze_repository(RepositoryAnalysisRequest(root=tmp_path))
     checked = runner.invoke(app, ["check", str(tmp_path), "--format", "json"])
 
