@@ -25,6 +25,7 @@ from repo_standards.core.models import (
     Rule,
     RuleExamplePair,
     RuleId,
+    Severity,
     WorkspaceEvidence,
 )
 from repo_standards.core.taxonomy import (
@@ -203,7 +204,7 @@ def _example(  # ruff: ignore[too-many-arguments] - keyword-only declarative fix
     language: ExampleLanguage,
     before: str,
     after: str,
-    expected_severity: Literal["warning", "error"] = "error",
+    expected_severity: Severity = "error",
 ) -> RuleExamplePair:
     return RuleExamplePair(
         example_id=FixtureId(example_id),
@@ -229,16 +230,21 @@ def _tracked_files_example(*paths: str, manifest: str | None = None) -> str:
 RULES = (
     Rule(
         rule_id=UNREFERENCED_SCRIPT_RULE_ID,
-        version=1,
-        default_severity="warning",
+        version=2,
+        default_severity="error",
         title="Keep tracked scripts connected to a caller",
         description=(
             "Scripts under scripts, bin, tools or hack need a tracked caller. "
-            "Paths, imports and Markdown mentions count. Tests, fixtures and generated "
-            "files are excluded as candidates. A script cannot establish its own use."
+            "Paths, including shell-variable roots, imports, Make recipes, hook roots and "
+            "Markdown mentions count; baselines and suppression ledgers do not. Tests, "
+            "fixtures and generated files are excluded as candidates. A script cannot "
+            "establish its own use."
         ),
         why="Scripts with no caller accumulate and can outlive the workflows they served.",
-        fix="Remove the unused script, link it from its runbook or record a dated exception.",
+        fix=(
+            "Remove the unused script or link it from its runbook. Record a one-off "
+            "script as a dated exception; analysis fails once it expires."
+        ),
         taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
         examples=(
             _example(
@@ -247,7 +253,6 @@ RULES = (
                 language="json",
                 before='{"tracked":["scripts/run.py"],"readme":"Run the release check."}',
                 after='{"tracked":["scripts/run.py"],"readme":"Run scripts/run.py."}',
-                expected_severity="warning",
             ),
         ),
     ),
@@ -1783,9 +1788,8 @@ def _owned_package_root(
         and bool(workspace.member_patterns)
         for workspace in snapshot.inspection.workspaces
     )
-    root_project = not root
     conventional_evidence = (
-        root_project
+        not root
         or workspace_owned
         or colocated_workspace_owned
         or (

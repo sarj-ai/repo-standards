@@ -50,6 +50,13 @@ _UNREFERENCED_SCRIPT = frozenset({RuleId("repository/artifacts/unreferenced-scri
         ("app/scripts/run.py", "Makefile", "python run.py"),
         ("scripts/run.py", "entry.sh", "python -m scripts.run"),
         ("scripts/run.ts", "src/main.ts", 'import "../scripts/run.js";'),
+        ("iac/app/scripts/logs.sh", "iac/app/Makefile", "logs:\n\t@scripts/logs.sh"),
+        (
+            "scripts/staged.sh",
+            "lefthook.yml",
+            "pre-commit:\n  jobs:\n    - root: backend/\n      run: ../scripts/staged.sh\n",
+        ),
+        ("ops/scripts/configs/files.py", "ops/scripts/apply.sh", 'python3 "$CONFIG_DIR/files.py"'),
     ],
 )
 def test_unreferenced_script_accepts_tracked_callers(
@@ -69,6 +76,7 @@ def test_unreferenced_script_ignores_self_tests_inventories_and_trigger_filters(
         TrackedText("tests/test_run.py", "python scripts/run.py"),
         TrackedText("knip.json", '{"entry":["scripts/run.py"]}'),
         TrackedText("suppression-baseline.json", '["scripts/run.py"]'),
+        TrackedText("tests/private_module_names_baseline.txt", "scripts/run.py::main"),
         TrackedText(".gitignore", "# snapshots written by scripts/run.py"),
         TrackedText(".sarj-standards.toml", '[[exclude.overrides]]\npaths = ["scripts/run.py"]'),
         TrackedText(
@@ -80,7 +88,7 @@ def test_unreferenced_script_ignores_self_tests_inventories_and_trigger_filters(
         script_references=ScriptReferenceEvidence((path,), texts),
     )
     findings = SarjPolicy.evaluate_repository(snapshot, enabled_rule_ids=_UNREFERENCED_SCRIPT)
-    assert [(item.path, item.severity) for item in findings] == [(path, "warning")]
+    assert [(item.path, item.severity) for item in findings] == [(path, "error")]
 
 
 def test_unreferenced_script_cycle_requires_a_caller_outside_the_cycle() -> None:
