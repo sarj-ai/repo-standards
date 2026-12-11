@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import date
 
 from .canonical import canonical_json, scope_digest, semantic_fingerprint, with_fingerprint
-from .errors import ConfigurationError
+from .errors import BaselineError, ConfigurationError
 from .models import (
     MAX_REPOSITORY_INPUT_BYTES,
     AnalysisReport,
@@ -91,8 +91,8 @@ def apply_exceptions(
 
 def _reject_uncapped_exceptions(diagnostics: tuple[Diagnostic, ...], manifest: Manifest) -> None:
     unsupported = {item.rule_id for item in diagnostics if not item.baselineable}
-    if any(item.rule_id in unsupported for item in manifest.exceptions):
-        ConfigurationError.fail("Makefile growth requires a capped makefiles.exceptions record")
+    if rejected := sorted({item.rule_id for item in manifest.exceptions} & unsupported):
+        ConfigurationError.fail(f"exceptions are not accepted for {', '.join(rejected)}")
 
 
 def analyze(  # ruff: ignore[too-many-arguments] - explicit rule activation is a safety boundary
@@ -177,8 +177,9 @@ def _selected_diagnostics(
 def check_baseline(
     report: AnalysisReport, baseline: Baseline, *, include_warnings: bool = False
 ) -> tuple[Diagnostic, ...]:
-    comparison = classify_baseline(report, baseline, include_warnings=include_warnings)
-    return check_baseline_comparison(comparison)
+    return check_baseline_comparison(
+        classify_baseline(report, baseline, include_warnings=include_warnings)
+    )
 
 
 def check_baseline_comparison(comparison: RatchetComparison) -> tuple[Diagnostic, ...]:
@@ -190,7 +191,7 @@ def check_baseline_comparison(comparison: RatchetComparison) -> tuple[Diagnostic
     )
     stale = comparison.fingerprints(RatchetClassification.RESOLVED)
     if stale:
-        ConfigurationError.fail("baseline contains resolved fingerprints: " + ", ".join(stale))
+        BaselineError.fail("baseline contains resolved fingerprints: " + ", ".join(stale))
     return tuple(sorted(new, key=lambda item: (item.rule_id, item.fingerprint)))
 
 
@@ -198,15 +199,15 @@ def classify_baseline(
     report: AnalysisReport, baseline: Baseline, *, include_warnings: bool = False
 ) -> RatchetComparison:
     if report.completion != "complete":
-        ConfigurationError.fail("cannot compare a baseline with incomplete analysis")
+        BaselineError.fail("cannot compare a baseline with incomplete analysis")
     if baseline.include_warnings is not include_warnings:
-        ConfigurationError.fail("baseline include_warnings does not match the comparison setting")
+        BaselineError.fail("baseline include_warnings does not match the comparison setting")
     if baseline.repository_id != report.repository_id:
-        ConfigurationError.fail("baseline repository_id does not match the manifest")
+        BaselineError.fail("baseline repository_id does not match the manifest")
     if baseline.policy_id != report.policy_id or baseline.policy_version != report.policy_version:
-        ConfigurationError.fail("baseline policy does not match the selected policy")
+        BaselineError.fail("baseline policy does not match the selected policy")
     if baseline.scope_digest != report.scope_digest:
-        ConfigurationError.fail("baseline scope does not match the current manifest")
+        BaselineError.fail("baseline scope does not match the current manifest")
     current = {
         item.fingerprint: item
         for item in ratchet_findings(report, include_warnings=include_warnings)
