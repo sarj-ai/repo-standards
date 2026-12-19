@@ -68,7 +68,7 @@ from repo_standards.policy_sarj.scripts import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Iterable
     from datetime import date
     from pathlib import Path
 
@@ -509,6 +509,12 @@ def with_rule_inputs(
     return snapshot
 
 
+@dataclass(frozen=True, slots=True)
+class _ReferenceCandidates:
+    scripts: tuple[str, ...]
+    assets: tuple[str, ...]
+
+
 def _with_reference_evidence(
     root: Path,
     snapshot: RepositorySnapshot,
@@ -521,63 +527,69 @@ def _with_reference_evidence(
         ConfigurationError.fail("Reference checks require an exact Git tree or index")
     identity = GitIdentity(provenance.source_revision, provenance.tree_digest, provenance.mode)
     paths = tuple(item.path for item in snapshot.inspection.tracked_files)
-    source = "--cached" if identity.mode == "git-index" else f"--source={identity.tree_digest}"
-
-    script_candidates = (
-        _non_generated_candidates(root, source=source, paths=paths, predicate=is_script_candidate)
-        if include_scripts
-        else ()
+    candidates = _reference_candidates(
+        root,
+        identity=identity,
+        paths=paths,
+        include_scripts=include_scripts,
+        include_public_assets=include_public_assets,
     )
-    asset_candidates = (
-        _non_generated_candidates(
-            root, source=source, paths=paths, predicate=is_public_asset_candidate
-        )
-        if include_public_assets
-        else ()
-    )
-    if not script_candidates and not asset_candidates:
+    if not candidates.scripts and not candidates.assets:
         return snapshot
 
     referrers = tuple(
         path
         for path in paths
-        if (script_candidates and is_script_referrer(path))
-        or (asset_candidates and is_public_asset_referrer(path))
+        if (candidates.scripts and is_script_referrer(path))
+        or (candidates.assets and is_public_asset_referrer(path))
     )
     texts = _read_referrer_texts(root, referrers, identity=identity)
     return replace(
         snapshot,
         script_references=(
-            ScriptReferenceEvidence(script_candidates, texts)
-            if script_candidates
+            ScriptReferenceEvidence(candidates.scripts, texts)
+            if candidates.scripts
             else snapshot.script_references
         ),
         public_asset_references=(
-            PublicAssetReferenceEvidence(asset_candidates, texts)
-            if asset_candidates
+            PublicAssetReferenceEvidence(candidates.assets, texts)
+            if candidates.assets
             else snapshot.public_asset_references
         ),
     )
 
 
-def _non_generated_candidates(
+def _reference_candidates(
     root: Path,
     *,
-    source: str,
+    identity: GitIdentity,
     paths: tuple[str, ...],
-    predicate: Callable[[str], bool],
-) -> tuple[str, ...]:
-    raw = tuple(path for path in paths if predicate(path))
-    if not raw:
-        return ()
+    include_scripts: bool,
+    include_public_assets: bool,
+) -> _ReferenceCandidates:
+    raw_scripts = (
+        tuple(path for path in paths if is_script_candidate(path)) if include_scripts else ()
+    )
+    raw_assets = (
+        tuple(path for path in paths if is_public_asset_candidate(path))
+        if include_public_assets
+        else ()
+    )
+    all_raw = tuple(dict.fromkeys((*raw_scripts, *raw_assets)))
+    if not all_raw:
+        return _ReferenceCandidates((), ())
+    source = "--cached" if identity.mode == "git-index" else f"--source={identity.tree_digest}"
     generated = attribute_paths(
         root,
         source=source,
-        paths=raw,
+        paths=all_raw,
         attribute="linguist-generated",
         values=frozenset({b"set", b"true"}),
     )
-    return tuple(path for path in raw if path not in generated)
+    return _ReferenceCandidates(
+        scripts=tuple(path for path in raw_scripts if path not in generated),
+        assets=tuple(path for path in raw_assets if path not in generated),
+    )
 
 
 def _read_referrer_texts(

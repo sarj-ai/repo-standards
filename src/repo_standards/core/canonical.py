@@ -21,21 +21,32 @@ _ASCII_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def canonical_path(value: str) -> str:
-    if not value or "\\" in value or _contains_control_character(value):
+    if not value or "\\" in value:
         ConfigurationError.fail(f"invalid repository-relative path: {value!r}")
-    normalized_unicode = value if value.isascii() else unicodedata.normalize("NFC", value)
-    if normalized_unicode != value:
-        ConfigurationError.fail(f"path must be NFC-normalized: {value!r}")
+    if value.isascii():
+        if _ASCII_CONTROL.search(value) is not None:
+            ConfigurationError.fail(f"invalid repository-relative path: {value!r}")
+        if _is_canonical_ascii(value):
+            return value
+    else:
+        if any(unicodedata.category(char).startswith("C") for char in value):
+            ConfigurationError.fail(f"invalid repository-relative path: {value!r}")
+        if unicodedata.normalize("NFC", value) != value:
+            ConfigurationError.fail(f"path must be NFC-normalized: {value!r}")
     normalized = posixpath.normpath(value)
     if value.startswith("/") or normalized in {".", ".."} or normalized.startswith("../"):
         ConfigurationError.fail(f"path escapes repository root: {value!r}")
     return normalized
 
 
-def _contains_control_character(value: str) -> bool:
-    if value.isascii():
-        return _ASCII_CONTROL.search(value) is not None
-    return any(unicodedata.category(char).startswith("C") for char in value)
+def _is_canonical_ascii(value: str) -> bool:
+    if (
+        value in {".", ".."}
+        or value.startswith(("/", "./", "../"))
+        or value.endswith(("/", "/.", "/.."))
+    ):
+        return False
+    return "//" not in value and "/./" not in value and "/../" not in value
 
 
 def nearest_component(path: str, components: tuple[Component, ...]) -> Component | None:
@@ -60,8 +71,7 @@ class ComponentIndex:
 
     def nearest(self, path: str) -> Component | None:
         while True:
-            component = self._by_path.get(path)
-            if component is not None:
+            if (component := self._by_path.get(path)) is not None:
                 return component
             path, separator, _name = path.rpartition("/")
             if not separator:
