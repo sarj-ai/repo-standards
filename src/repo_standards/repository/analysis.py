@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 from typing import ClassVar, Literal, assert_never
 
+from repo_standards.core._git_session import inspection_session
 from repo_standards.core.engine import analyze, check_baseline_comparison, classify_baseline
 from repo_standards.core.errors import BaselineError, ConfigurationError, ManifestAbsentError
 from repo_standards.core.inspection import git_index_identity, load_repository_snapshot
@@ -119,36 +120,41 @@ def complete_repository_analysis(
         root = request.root.resolve(strict=True)
     except OSError:
         ConfigurationError.fail(f"repository root is unavailable: {request.root}")
-    snapshot = load_repository_snapshot(
-        root,
-        manifest_path=request.manifest_path,
-        baseline_path=request.baseline_path if request.mode is Mode.RATCHET else None,
-        identity=git_index_identity(root) if request.staged else None,
-    )
-    if snapshot.manifest.enabled_rules and request.enabled_rule_ids:
-        ConfigurationError.fail("manifest enabled_rules cannot be combined with enabled_rule_ids")
-    enabled_rules = activated_rule_ids(
-        tuple(
-            dict.fromkeys(
-                (
-                    *(
-                        snapshot.manifest.enabled_rules
-                        or request.enabled_rule_ids
-                        or policy.default_rule_ids
-                    ),
-                    *policy.required_rule_ids,
-                )
+    with inspection_session(root, walk_trees=True):
+        snapshot = load_repository_snapshot(
+            root,
+            manifest_path=request.manifest_path,
+            baseline_path=request.baseline_path if request.mode is Mode.RATCHET else None,
+            identity=git_index_identity(root) if request.staged else None,
+        )
+        if snapshot.manifest.enabled_rules and request.enabled_rule_ids:
+            ConfigurationError.fail(
+                "manifest enabled_rules cannot be combined with enabled_rule_ids"
             )
-        ),
-        current_rules=frozenset(RuleVersion(rule.rule_id, rule.version) for rule in policy.rules()),
-    )
-    snapshot = with_rule_inputs(
-        root,
-        snapshot,
-        enabled_rules=enabled_rules,
-        base_revision=request.base_revision,
-        as_of=request.as_of,
-    )
+        enabled_rules = activated_rule_ids(
+            tuple(
+                dict.fromkeys(
+                    (
+                        *(
+                            snapshot.manifest.enabled_rules
+                            or request.enabled_rule_ids
+                            or policy.default_rule_ids
+                        ),
+                        *policy.required_rule_ids,
+                    )
+                )
+            ),
+            current_rules=frozenset(
+                RuleVersion(rule.rule_id, rule.version) for rule in policy.rules()
+            ),
+        )
+        snapshot = with_rule_inputs(
+            root,
+            snapshot,
+            enabled_rules=enabled_rules,
+            base_revision=request.base_revision,
+            as_of=request.as_of,
+        )
     repository_diagnostics = policy.evaluate_repository(
         snapshot, enabled_rule_ids=frozenset(item.rule_id for item in enabled_rules)
     )

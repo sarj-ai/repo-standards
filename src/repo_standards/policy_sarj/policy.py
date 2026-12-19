@@ -5,7 +5,7 @@ from itertools import pairwise
 from pathlib import PurePosixPath
 import re
 from types import MappingProxyType
-from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple
+from typing import TYPE_CHECKING, ClassVar, Final, Literal, NamedTuple
 
 from repo_standards.core.canonical import (
     ComponentIndex,
@@ -1573,7 +1573,7 @@ def _repository_artifact_diagnostics(
             _tracked_artifact_diagnostics(
                 snapshot,
                 tracked.path,
-                components.nearest(tracked.path),
+                components,
                 artifact_roots,
             )
         )
@@ -1618,10 +1618,18 @@ def _script_test_directory_diagnostics(
     components = ComponentIndex(snapshot.manifest.components)
     diagnostics: list[Diagnostic] = []
     for tracked in snapshot.inspection.tracked_files:
-        path = PurePosixPath(tracked.path.casefold())
-        if path.suffix.lstrip(".") not in _EXECUTABLE_SCRIPT_EXTENSIONS or not any(
-            parent == "scripts" and child in _PACKAGE_TEST_DIRECTORY_NAMES
-            for parent, child in pairwise(path.parts[:-1])
+        directory, _sep, name = tracked.path.casefold().rpartition("/")
+        if "scripts/" not in directory:
+            continue
+        stem, dot, ext = name.rpartition(".")
+        if (
+            not dot
+            or not stem
+            or ext not in _EXECUTABLE_SCRIPT_EXTENSIONS
+            or not any(
+                parent == "scripts" and child in _PACKAGE_TEST_DIRECTORY_NAMES
+                for parent, child in pairwise(directory.split("/"))
+            )
         ):
             continue
         component = components.nearest(tracked.path)
@@ -1662,13 +1670,7 @@ def _cross_package_duplicate_diagnostics(
     roots = frozenset(_parent_path(project.path) for project in snapshot.inspection.packages)
     copies: dict[str, dict[str, str]] = {}
     for tracked in sorted(snapshot.inspection.tracked_files, key=lambda item: item.path):
-        path = PurePosixPath(tracked.path.casefold())
-        if (
-            path.suffix.lstrip(".") not in _CROSS_PACKAGE_DUPLICATE_EXTENSIONS
-            or path.name == "__init__.py"
-            or ".config." in path.name
-            or path.name.endswith(".d.ts")
-        ):
+        if not _is_cross_package_duplicate_candidate(tracked.path.casefold().rpartition("/")[2]):
             continue
         root = tracked.path
         while root and root not in roots:
@@ -1717,20 +1719,27 @@ def _cross_package_duplicate_diagnostics(
     return tuple(sorted(diagnostics, key=lambda item: item.path))
 
 
+def _is_cross_package_duplicate_candidate(name: str) -> bool:
+    stem, dot, ext = name.rpartition(".")
+    if not dot or not stem or ext not in _CROSS_PACKAGE_DUPLICATE_EXTENSIONS:
+        return False
+    return name != "__init__.py" and ".config." not in name and not name.endswith(".d.ts")
+
+
 def _tracked_artifact_diagnostics(
     snapshot: RepositorySnapshot,
     path: str,
-    component: Component | None,
+    components: ComponentIndex,
     artifact_roots: _ArtifactRoots,
 ) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
-    package_test_roots = artifact_roots.packages
-    standalone_package_roots = artifact_roots.standalone
-    if path.casefold().endswith(_TFVARS_EXAMPLE_SUFFIXES):
+    lower_path = path.casefold()
+    basename = lower_path.rpartition("/")[2]
+    if lower_path.endswith(_TFVARS_EXAMPLE_SUFFIXES):
         diagnostics.append(
             _repository_diagnostic(
                 rule_id=RuleId("repository/artifacts/terraform-examples"),
-                component=component,
+                component=components.nearest(path),
                 subject_kind="tracked-terraform-example",
                 observed=path,
                 expected="no tracked .tfvars example, sample, or template filename",
@@ -1746,17 +1755,15 @@ def _tracked_artifact_diagnostics(
                 ),
             )
         )
-    basename = PurePosixPath(path).name.casefold()
     is_derived_env_artifact = basename in _DERIVED_ENV_BASENAMES or (
         (basename == ".env" or basename.startswith(".env."))
         and basename.endswith((*_ENV_EXAMPLE_SUFFIXES, *_ENV_SCHEMA_SUFFIXES))
     )
-    is_derived_backend_artifact = basename in _DERIVED_BACKEND_BASENAMES
-    if is_derived_backend_artifact or is_derived_env_artifact:
+    if basename in _DERIVED_BACKEND_BASENAMES or is_derived_env_artifact:
         diagnostics.append(
             _repository_diagnostic(
                 rule_id=RuleId("repository/artifacts/schema-derived-config-examples"),
-                component=component,
+                component=components.nearest(path),
                 subject_kind="tracked-schema-derived-config-example",
                 observed=path,
                 expected="no tracked schema-derived configuration example basename",
@@ -1777,38 +1784,106 @@ def _tracked_artifact_diagnostics(
                 ),
             )
         )
-    diagnostics.extend(_unmanaged_lint_baseline_diagnostics(path, basename, component))
-    is_terraform_path = _is_terraform_artifact_path(path, artifact_roots.terraform)
-    is_github_automation_path = _is_github_automation_path(path)
-    is_operational_path = is_terraform_path or _is_operational_path(
-        path,
-        component=component,
-        terraform_modules=artifact_roots.terraform,
-    )
-    is_owned_verifier = _is_owned_verifier_path(path, component, package_test_roots)
-    is_owned_tool_source = path.startswith("tools/") and is_owned_verifier
-    is_operational_script_test = (
-        _is_script_test(basename)
-        and is_operational_path
-        and (
-            is_terraform_path
-            or is_github_automation_path
-            or not _is_owned_nonoperational_test(
-                path, component, package_test_roots, standalone_package_roots
+    if _is_unmanaged_lint_baseline(basename):
+        diagnostics.extend(
+            _unmanaged_lint_baseline_diagnostics(path, basename, components.nearest(path))
+        )
+    is_retired_verifier = basename in _RETIRED_IAC_VERIFIER_NAMES
+    is_verifier_candidate = not is_retired_verifier and _is_verifier_script(basename)
+    is_script_test_candidate = _is_script_test(basename)
+    if is_retired_verifier or is_verifier_candidate or is_script_test_candidate:
+        diagnostics.extend(
+            _verifier_or_script_test_diagnostics(
+                path,
+                components.nearest(path),
+                artifact_roots,
+                is_retired_verifier=is_retired_verifier,
+                is_verifier_candidate=is_verifier_candidate,
+                is_script_test_candidate=is_script_test_candidate,
             )
         )
-    ) or _is_github_script_test(path)
-    is_bespoke_verifier = basename in _RETIRED_IAC_VERIFIER_NAMES or (
-        _is_verifier_script(basename)
-        and (
+    if lower_path.endswith(".md") and not _markdown_path_is_owned(
+        path,
+        package_roots=artifact_roots,
+        component=components.nearest(path),
+        terraform_modules=artifact_roots.terraform,
+        documentation_entrypoints=(
+            snapshot.manifest.documentation.entrypoints
+            if snapshot.manifest.documentation is not None
+            else ()
+        ),
+    ):
+        diagnostics.append(
+            _repository_diagnostic(
+                rule_id=RuleId("repository/documentation/placement"),
+                component=components.nearest(path),
+                subject_kind="tracked-markdown",
+                observed=path,
+                expected="a root, durable docs, package, generated, GitHub, or agent path",
+                message="tracked Markdown is outside an approved owned location",
+                path=path,
+                remediation=Remediation(
+                    summary=(
+                        "Move durable guidance to an owned documentation surface or remove it."
+                    ),
+                    steps=(
+                        (
+                            "Review required relative references in the owning SKILL.md "
+                            "before moving them."
+                        ),
+                        "Move durable guidance beneath docs, architecture, or adr.",
+                        ("Delete transient plans, handoffs, summaries, and implementation notes."),
+                    ),
+                    validation=("Inspect the selected Git tree and rerun repo-standards.",),
+                ),
+            )
+        )
+    return diagnostics
+
+
+def _verifier_or_script_test_diagnostics(  # ruff: ignore[too-many-arguments] - explicit candidate flags
+    path: str,
+    component: Component | None,
+    artifact_roots: _ArtifactRoots,
+    *,
+    is_retired_verifier: bool,
+    is_verifier_candidate: bool,
+    is_script_test_candidate: bool,
+) -> list[Diagnostic]:
+    if is_retired_verifier:
+        is_bespoke_verifier = True
+        is_operational_script_test = False
+    else:
+        package_test_roots = artifact_roots.packages
+        standalone_package_roots = artifact_roots.standalone
+        is_terraform_path = _is_terraform_artifact_path(path, artifact_roots.terraform)
+        is_github_automation_path = _is_github_automation_path(path)
+        is_operational_path = is_terraform_path or _is_operational_path(
+            path,
+            component=component,
+            terraform_modules=artifact_roots.terraform,
+        )
+        is_owned_verifier = _is_owned_verifier_path(path, component, package_test_roots)
+        is_owned_tool_source = path.startswith("tools/") and is_owned_verifier
+        is_bespoke_verifier = is_verifier_candidate and (
             is_terraform_path
             or is_github_automation_path
             or (is_operational_path and not is_owned_tool_source)
             or not is_owned_verifier
         )
-    )
+        is_operational_script_test = (
+            is_script_test_candidate
+            and is_operational_path
+            and (
+                is_terraform_path
+                or is_github_automation_path
+                or not _is_owned_nonoperational_test(
+                    path, component, package_test_roots, standalone_package_roots
+                )
+            )
+        ) or (is_script_test_candidate and path.casefold().startswith(".github/scripts/"))
     if is_bespoke_verifier:
-        diagnostics.append(
+        return [
             _repository_diagnostic(
                 rule_id=_BESPOKE_VERIFIERS_RULE_ID,
                 component=component,
@@ -1839,9 +1914,9 @@ def _tracked_artifact_diagnostics(
                 ),
                 baselineable=False,
             )
-        )
-    elif is_operational_script_test:
-        diagnostics.append(
+        ]
+    if is_operational_script_test:
+        return [
             _repository_diagnostic(
                 rule_id=RuleId("repository/artifacts/operational-script-tests"),
                 component=component,
@@ -1869,55 +1944,23 @@ def _tracked_artifact_diagnostics(
                     ),
                 ),
             )
-        )
-    if path.casefold().endswith(".md") and not _markdown_path_is_owned(
-        path,
-        package_roots=artifact_roots,
-        component=component,
-        terraform_modules=artifact_roots.terraform,
-        documentation_entrypoints=(
-            snapshot.manifest.documentation.entrypoints
-            if snapshot.manifest.documentation is not None
-            else ()
-        ),
-    ):
-        diagnostics.append(
-            _repository_diagnostic(
-                rule_id=RuleId("repository/documentation/placement"),
-                component=component,
-                subject_kind="tracked-markdown",
-                observed=path,
-                expected="a root, durable docs, package, generated, GitHub, or agent path",
-                message="tracked Markdown is outside an approved owned location",
-                path=path,
-                remediation=Remediation(
-                    summary=(
-                        "Move durable guidance to an owned documentation surface or remove it."
-                    ),
-                    steps=(
-                        (
-                            "Review required relative references in the owning SKILL.md "
-                            "before moving them."
-                        ),
-                        "Move durable guidance beneath docs, architecture, or adr.",
-                        ("Delete transient plans, handoffs, summaries, and implementation notes."),
-                    ),
-                    validation=("Inspect the selected Git tree and rerun repo-standards.",),
-                ),
-            )
-        )
-    return diagnostics
+        ]
+    return []
+
+
+def _is_unmanaged_lint_baseline(basename: str) -> bool:
+    return basename == "lint-exempt.json" or (
+        basename.endswith(("-baseline.json", "-baseline-bootstrap.json", "-baseline.txt"))
+        and not basename.startswith(".")
+        and "coverage" not in basename
+        and basename not in _MANAGED_BASELINE_BASENAMES
+    )
 
 
 def _unmanaged_lint_baseline_diagnostics(
     path: str, basename: str, component: Component | None
 ) -> list[Diagnostic]:
-    if basename != "lint-exempt.json" and (
-        not basename.endswith(("-baseline.json", "-baseline-bootstrap.json", "-baseline.txt"))
-        or basename.startswith(".")
-        or "coverage" in basename
-        or basename in _MANAGED_BASELINE_BASENAMES
-    ):
+    if not _is_unmanaged_lint_baseline(basename):
         return []
     return [
         _repository_diagnostic(
@@ -1944,8 +1987,7 @@ def _unmanaged_lint_baseline_diagnostics(
 
 
 def _parent_path(path: str) -> str:
-    parent = PurePosixPath(path).parent.as_posix()
-    return "" if parent == "." else parent
+    return path.rpartition("/")[0]
 
 
 def _markdown_path_is_owned(
@@ -2226,7 +2268,12 @@ def _is_owned_package_test(path: str, package_roots: frozenset[str]) -> bool:
 def _owned_package_relative_parts(path: str, package_roots: frozenset[str]) -> tuple[str, ...]:
     if not package_roots:
         return ()
-    parts = PurePosixPath(path).parts
+    if not path or path == ".":
+        parts: tuple[str, ...] = ()
+    elif "//" in path or "/./" in path or path.startswith("./") or path.endswith(("/", "/.")):
+        parts = PurePosixPath(path).parts
+    else:
+        parts = tuple(path.split("/"))
     for boundary in range(len(parts), -1, -1):
         if "/".join(parts[:boundary]) in package_roots:
             return parts[boundary:]
@@ -2245,12 +2292,6 @@ def _is_script_test(basename: str) -> bool:
     )
 
 
-def _is_github_script_test(path: str) -> bool:
-    return path.casefold().startswith(".github/scripts/") and _is_script_test(
-        PurePosixPath(path).name.casefold()
-    )
-
-
 def _is_verifier_script(basename: str) -> bool:
     _stem, separator, extension = basename.rpartition(".")
     return (
@@ -2266,12 +2307,9 @@ def _is_operational_path(
     component: Component | None,
     terraform_modules: Collection[str],
 ) -> bool:
-    pure = PurePosixPath(path)
-    if _is_terraform_path(path, terraform_modules):
+    if _is_terraform_path(path, terraform_modules) or _is_github_automation_path(path):
         return True
-    parts = tuple(part.casefold() for part in pure.parts)
-    if _is_github_automation_path(path):
-        return True
+    parts = () if not path or path == "." else tuple(path.casefold().split("/"))
     if bool(parts) and parts[0] in _CONVENTIONAL_OPERATIONAL_ROOTS:
         return True
     if any(part in _NESTED_OPERATIONAL_DIRECTORY_NAMES for part in parts[1:-1]):
@@ -2294,14 +2332,17 @@ def _is_terraform_path(path: str, terraform_modules: Collection[str]) -> bool:
 
 
 def _is_github_automation_path(path: str) -> bool:
-    return tuple(part.casefold() for part in PurePosixPath(path).parts[:2]) in {
-        (".github", "actions"),
-        (".github", "workflows"),
-    }
+    lower = path.casefold()
+    return lower in {".github/actions", ".github/workflows"} or lower.startswith(
+        (".github/actions/", ".github/workflows/")
+    )
+
+
+_RULES_BY_ID: Final[dict[RuleId, Rule]] = {item.rule_id: item for item in RULES}
 
 
 def _rule(rule_id: RuleId) -> Rule:
-    return next(item for item in RULES if item.rule_id == rule_id)
+    return _RULES_BY_ID[rule_id]
 
 
 def _repository_diagnostic(  # ruff: ignore[too-many-arguments] - fields are explicit
@@ -2316,7 +2357,7 @@ def _repository_diagnostic(  # ruff: ignore[too-many-arguments] - fields are exp
     remediation: Remediation,
     baselineable: bool = True,
 ) -> Diagnostic:
-    rule = next(item for item in RULES if item.rule_id == rule_id)
+    rule = _RULES_BY_ID[rule_id]
     component_id = component.component_id if component is not None else ComponentId("repository")
     return Diagnostic(
         rule_id=rule.rule_id,

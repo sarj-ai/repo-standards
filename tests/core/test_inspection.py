@@ -25,8 +25,20 @@ from repo_standards.core.inspection import (
     parse_workspace_metadata,
     read_tracked_blob_contents,
 )
-from repo_standards.core.models import InventoryKind, RuleId
+from repo_standards.core.models import InventoryKind, Mode, RuleId
 from repo_standards.policy_sarj import SarjPolicy
+from repo_standards.policy_sarj.documentation import (
+    ADDED_MARKDOWN_RULE_ID,
+    MARKDOWN_WORD_GROWTH_RULE_ID,
+)
+from repo_standards.policy_sarj.javascript import UNTYPED_JAVASCRIPT_RULE_ID
+from repo_standards.policy_sarj.makefiles import MAKEFILE_GROWTH_RULE_ID
+from repo_standards.policy_sarj.migrations import MIGRATION_CONSOLIDATION_RULE_ID
+from repo_standards.repository.analysis import (
+    RepositoryAnalysisRequest,
+    UnratchetedAnalysis,
+    analyze_repository,
+)
 
 
 if TYPE_CHECKING:
@@ -1108,3 +1120,127 @@ def test_bounded_git_reader_reaps_read_failure(
     with pytest.raises(ConfigurationError, match="cannot enumerate Git index"):
         git_payload_probe("import time; time.sleep(60)")
     _assert_payload_child_reaped(git_payload_children)
+
+
+def test_analysis_reuses_single_index_listing_and_batch_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository = _staged_comparison_repository(tmp_path)
+    trace = _install_git_subcommand_trace(tmp_path, monkeypatch)
+
+    staged_report = analyze_repository(
+        RepositoryAnalysisRequest(
+            root=repository,
+            selection=UnratchetedAnalysis(Mode.REPORT),
+            staged=True,
+        )
+    )
+    assert staged_report.completion == "complete"
+    assert [item.path for item in staged_report.diagnostics] == ["Makefile"]
+    assert trace.read_text().splitlines() == ["ls-files", "cat-file"]
+
+    trace.unlink()
+    head_report = analyze_repository(
+        RepositoryAnalysisRequest(
+            root=repository,
+            selection=UnratchetedAnalysis(Mode.REPORT),
+            staged=False,
+        )
+    )
+    assert head_report.completion == "complete"
+    assert head_report.diagnostics == ()
+    assert trace.read_text().splitlines() == ["cat-file"]
+
+
+def _staged_comparison_repository(tmp_path: Path) -> Path:
+    repository = _committed_repository(tmp_path)
+    (repository / ".repo-standards/repository.toml").write_text(
+        'repository_id = "example-repository"\n'
+        "enabled_rules = [\n"
+        f'  "{MAKEFILE_GROWTH_RULE_ID}",\n'
+        f'  "{UNTYPED_JAVASCRIPT_RULE_ID}",\n'
+        f'  "{ADDED_MARKDOWN_RULE_ID}",\n'
+        f'  "{MARKDOWN_WORD_GROWTH_RULE_ID}",\n'
+        f'  "{MIGRATION_CONSOLIDATION_RULE_ID}",\n'
+        "]\n"
+        "components = []\n"
+        '[documentation]\nentrypoints = ["README.md"]\n'
+    )
+    (repository / "Makefile").write_text("check:\n\ttool check\n")
+    (repository / "README.md").write_text("Intro\n")
+    _git(repository, "add", ".")
+    _git(
+        repository,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "baseline",
+    )
+    (repository / "notes.txt").write_text("unchanged\n")
+    _git(repository, "add", "notes.txt")
+    _git(
+        repository,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "clean-head",
+    )
+    (repository / "Makefile").write_text("check:\n\ttool check\n# added\n")
+    (repository / "README.md").write_text("Intro updated\n")
+    _git(repository, "add", "Makefile", "README.md")
+    return repository
+
+
+def _install_git_subcommand_trace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    executable = shutil.which("git")
+    assert executable is not None
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    trace = tmp_path / "git-subcommands"
+    shim = binary / "git"
+    shim.write_text(
+        "#!/bin/sh\n"
+        "for argument do\n"
+        '  case "$argument" in\n'
+        "    ls-files|ls-tree|cat-file|rev-parse)\n"
+        f'      echo "$argument" >> {shlex.quote(str(trace))}\n'
+        "      break\n"
+        "      ;;\n"
+        "  esac\n"
+        "done\n"
+        f'exec {shlex.quote(executable)} "$@"\n'
+    )
+    shim.chmod(0o700)
+    monkeypatch.setenv("PATH", str(binary), prepend=os.pathsep)
+    return trace
+
+
+def test_session_tree_walk_rejects_committed_symlinks_in_analysis(tmp_path: Path) -> None:
+    repository = _committed_repository(tmp_path)
+    (repository / "linked.py").symlink_to("apps/application/package.json")
+    _git(repository, "add", "linked.py")
+    _git(
+        repository,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "symlink",
+    )
+    report = analyze_repository(
+        RepositoryAnalysisRequest(
+            root=repository,
+            selection=UnratchetedAnalysis(Mode.REPORT),
+            staged=False,
+        )
+    )
+    assert report.completion == "incomplete"
+    assert any("symlink" in issue.message for issue in report.execution_issues)

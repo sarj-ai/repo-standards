@@ -17,12 +17,19 @@ from threading import Event, Thread
 import tomllib
 from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from repo_standards._git_environment import GIT_ENVIRONMENT
 
+from ._git_session import (
+    CachedIndex,
+    IdentityKey,
+    InspectionSession,
+    active_inspection_session,
+    inspection_session,
+)
 from ._json import parse_json_object
 from ._toml import parse_toml_object
 from .canonical import canonical_path
@@ -69,6 +76,7 @@ _PULL_REQUEST_TEMPLATE = re.compile(
 )
 _GIT_TREE_FIELD_COUNT = 3
 _GIT_INDEX_FIELD_COUNT = 3
+_GIT_OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _ASCII_CONTROL_LIMIT = 32
 _OWNERSHIP_LOCK_NAMES = frozenset(
     {
@@ -210,7 +218,7 @@ def read_tracked_blob_contents(
     canonical = tuple(canonical_path(path) for path in paths)
     if canonical != paths or len(canonical) != len(set(canonical)):
         ConfigurationError.fail("selected blob paths must be unique and canonical")
-    by_path = {blob.path: blob for blob in _blobs_for_identity(resolved, identity)}
+    by_path = _blobs_by_path_for_identity(resolved, identity)
     try:
         selected = tuple(by_path[path] for path in canonical)
     except KeyError:
@@ -247,57 +255,58 @@ def load_repository_snapshot(
     resolved = root.resolve(strict=True)
     if not resolved.is_dir():
         ConfigurationError.fail("repository root must be a directory")
-    if identity is None:
-        identity = git_identity(resolved)
-    blobs = _blobs_for_identity(resolved, identity)
-    by_path = {blob.path: blob for blob in blobs}
-    canonical_manifest = canonical_path(manifest_path)
-    manifest_blob = by_path.get(canonical_manifest)
-    if manifest_blob is None:
-        ManifestAbsentError.fail("manifest is absent from the selected Git tree")
-    selected = [manifest_blob]
-    baseline_blob: TrackedBlob | None = None
-    if baseline_path is not None:
-        baseline_blob = by_path.get(canonical_path(baseline_path))
+    with inspection_session(resolved):
+        if identity is None:
+            identity = git_identity(resolved)
+        blobs = _blobs_for_identity(resolved, identity)
+        by_path = _blobs_by_path_for_identity(resolved, identity, blobs=blobs)
+        canonical_manifest = canonical_path(manifest_path)
+        manifest_blob = by_path.get(canonical_manifest)
+        if manifest_blob is None:
+            ManifestAbsentError.fail("manifest is absent from the selected Git tree")
+        selected = [manifest_blob]
+        baseline_blob: TrackedBlob | None = None
+        if baseline_path is not None:
+            baseline_blob = by_path.get(canonical_path(baseline_path))
+            if baseline_blob is not None:
+                selected.append(baseline_blob)
+        contents, issues = _read_metadata_batch(resolved, tuple(selected))
+        if issues:
+            ConfigurationError.fail("selected policy input exceeds the per-file safety limit")
+        manifest_content = _required_content(contents, manifest_blob)
+        manifest = parse_manifest_bytes(manifest_content)
+        if baseline_path is not None and baseline_blob is None:
+            BaselineError.fail("baseline is absent from the selected Git tree")
+        baseline = None
+        baseline_provenance = None
         if baseline_blob is not None:
-            selected.append(baseline_blob)
-    contents, issues = _read_metadata_batch(resolved, tuple(selected))
-    if issues:
-        ConfigurationError.fail("selected policy input exceeds the per-file safety limit")
-    manifest_content = _required_content(contents, manifest_blob)
-    manifest = parse_manifest_bytes(manifest_content)
-    if baseline_path is not None and baseline_blob is None:
-        BaselineError.fail("baseline is absent from the selected Git tree")
-    baseline = None
-    baseline_provenance = None
-    if baseline_blob is not None:
-        baseline = _snapshot_baseline(_required_content(contents, baseline_blob))
-        baseline_provenance = BaselineProvenance(
-            path=baseline_blob.path,
-            object_id=GitObjectId(baseline_blob.object_id),
-            digest=_content_digest(_required_content(contents, baseline_blob)),
+            baseline = _snapshot_baseline(_required_content(contents, baseline_blob))
+            baseline_provenance = BaselineProvenance(
+                path=baseline_blob.path,
+                object_id=GitObjectId(baseline_blob.object_id),
+                digest=_content_digest(_required_content(contents, baseline_blob)),
+            )
+        _validate_documentation_entrypoints(manifest, by_path)
+        validate_javascript_artifacts(manifest.javascript_artifacts, frozenset(by_path))
+        validate_image_artifacts(manifest.image_artifacts, frozenset(by_path))
+        inspection = _inspection_from_blobs(resolved, identity, blobs)
+        if inspection.completion != "complete":
+            ConfigurationError.fail("repository inspection is incomplete")
+        return RepositorySnapshot(
+            manifest=manifest,
+            baseline=baseline,
+            inspection=inspection,
+            pull_request_templates=_pull_request_templates(resolved, manifest, blobs),
+            provenance=InputProvenance(
+                mode=identity.mode,
+                source_revision=identity.source_revision,
+                tree_digest=identity.tree_digest,
+                manifest_path=canonical_manifest,
+                manifest_object_id=GitObjectId(manifest_blob.object_id),
+                manifest_digest=_content_digest(manifest_content),
+                baseline=baseline_provenance,
+            ),
         )
-    _validate_documentation_entrypoints(manifest, by_path)
-    validate_javascript_artifacts(manifest.javascript_artifacts, frozenset(by_path))
-    validate_image_artifacts(manifest.image_artifacts, frozenset(by_path))
-    inspection = _inspection_from_blobs(resolved, identity, blobs)
-    if inspection.completion != "complete":
-        ConfigurationError.fail("repository inspection is incomplete")
-    return RepositorySnapshot(
-        manifest=manifest,
-        baseline=baseline,
-        inspection=inspection,
-        pull_request_templates=_pull_request_templates(resolved, manifest, blobs),
-        provenance=InputProvenance(
-            mode=identity.mode,
-            source_revision=identity.source_revision,
-            tree_digest=identity.tree_digest,
-            manifest_path=canonical_manifest,
-            manifest_object_id=GitObjectId(manifest_blob.object_id),
-            manifest_digest=_content_digest(manifest_content),
-            baseline=baseline_provenance,
-        ),
-    )
 
 
 def _snapshot_baseline(content: bytes) -> Baseline:
@@ -524,7 +533,7 @@ def git_identity(root: Path) -> GitIdentity:
 
 
 def git_index_identity(root: Path) -> GitIdentity:
-    _blobs, digest = _indexed_files(root)
+    _blobs, digest = _session_indexed_files(root)
     try:
         source_revision = git_identity(root).source_revision
     except ConfigurationError:
@@ -545,8 +554,7 @@ def git_head_is_unborn(root: Path) -> bool:
     ref = symbolic.stdout.strip()
     if not ref.startswith("refs/heads/") or "\n" in ref:
         return False
-    result = _git_process(root, ["show-ref", "--verify", "--quiet", "--", ref])
-    return result.returncode == 1
+    return _git_process(root, ["show-ref", "--verify", "--quiet", "--", ref]).returncode == 1
 
 
 def git_revision_identity(root: Path, revision: str) -> GitIdentity:
@@ -556,13 +564,42 @@ def git_revision_identity(root: Path, revision: str) -> GitIdentity:
         or any(ord(character) < _ASCII_CONTROL_LIMIT for character in revision)
     ):
         ConfigurationError.fail("comparison base must be a bounded Git revision")
+    session = active_inspection_session(root)
+    if session is not None:
+        if (cached := session.revisions.get(revision)) is not None:
+            return cached
+        if not any(character.isspace() for character in revision):
+            commit_data = session.reader.read_commit(revision)
+            if commit_data is None:
+                ConfigurationError.fail(
+                    "cannot resolve the comparison base commit; provide its Git object"
+                )
+            commit = commit_data.object_id
+            headers = commit_data.headers
+            if _GIT_OBJECT_ID.match(commit) is None:
+                ConfigurationError.fail(
+                    "cannot resolve the comparison base commit; provide its Git object"
+                )
+            identity = _commit_identity_from_headers(commit, headers)
+            session.revisions[revision] = identity
+            session.revisions[commit] = identity
+            session.commit_headers[commit] = headers
+            return identity
     resolved = _git_process(
         root, ["rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"]
     )
     commit = resolved.stdout.strip()
-    if resolved.returncode != 0 or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) is None:
+    if resolved.returncode != 0 or _GIT_OBJECT_ID.match(commit) is None:
         ConfigurationError.fail("cannot resolve the comparison base commit; provide its Git object")
     headers = _commit_headers(root, commit)
+    identity = _commit_identity_from_headers(commit, headers)
+    if session is not None:
+        session.revisions[revision] = identity
+        session.revisions[commit] = identity
+    return identity
+
+
+def _commit_identity_from_headers(commit: str, headers: tuple[bytes, ...]) -> GitIdentity:
     tree_header = next(
         (line.removeprefix(b"tree ") for line in headers if line.startswith(b"tree ")), b""
     )
@@ -570,7 +607,7 @@ def git_revision_identity(root: Path, revision: str) -> GitIdentity:
         tree = tree_header.decode("ascii")
     except UnicodeError:
         ConfigurationError.fail("cannot read the comparison base tree identity")
-    if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", tree) is None:
+    if _GIT_OBJECT_ID.match(tree) is None:
         ConfigurationError.fail("cannot read the comparison base tree identity")
     return GitIdentity(commit, tree)
 
@@ -591,6 +628,17 @@ def git_parent_identity(root: Path, identity: GitIdentity) -> GitIdentity | None
 
 
 def _commit_headers(root: Path, revision: str) -> tuple[bytes, ...]:
+    session = active_inspection_session(root)
+    if session is not None:
+        if (cached := session.commit_headers.get(revision)) is not None:
+            return cached
+        if not any(character.isspace() for character in revision):
+            commit_data = session.reader.read_commit(revision)
+            if commit_data is None:
+                ConfigurationError.fail("cannot enumerate inspected commit parents")
+            session.commit_headers[revision] = commit_data.headers
+            session.commit_headers[commit_data.object_id] = commit_data.headers
+            return commit_data.headers
     executable = shutil.which("git")
     if executable is None:
         ConfigurationError.fail("Git executable is unavailable")
@@ -611,7 +659,10 @@ def _commit_headers(root: Path, revision: str) -> tuple[bytes, ...]:
     headers = payload.partition(b"\n\n")[0]
     if len(headers) > _MAX_METADATA_BYTES:
         ConfigurationError.fail("commit headers exceed the 1 MiB safety limit")
-    return tuple(headers.splitlines())
+    result = tuple(headers.splitlines())
+    if session is not None:
+        session.commit_headers[revision] = result
+    return result
 
 
 def tracked_files_for_identity(root: Path, identity: GitIdentity) -> tuple[TrackedBlob, ...]:
@@ -645,11 +696,178 @@ def _git_process(root: Path, arguments: list[str]) -> subprocess.CompletedProces
 
 def _blobs_for_identity(root: Path, identity: GitIdentity) -> tuple[TrackedBlob, ...]:
     if identity.mode == "git-tree":
+        session = active_inspection_session(root)
+        if session is not None:
+            if (cached_tree := session.tree_blobs.get(identity.tree_digest)) is not None:
+                return cached_tree
+            if session.walk_trees:
+                blobs = _walk_tree_blobs(session, identity.tree_digest)
+                session.tree_blobs[identity.tree_digest] = blobs
+                return blobs
+            blobs = _tracked_files(root, identity.tree_digest)
+            session.tree_blobs[identity.tree_digest] = blobs
+            return blobs
         return _tracked_files(root, identity.tree_digest)
-    blobs, digest = _indexed_files(root)
+    blobs, digest = _session_indexed_files(root)
     if digest != identity.tree_digest:
         ConfigurationError.fail("Git index changed during repository inspection")
     return blobs
+
+
+def _blobs_by_path_for_identity(
+    root: Path,
+    identity: GitIdentity,
+    *,
+    blobs: tuple[TrackedBlob, ...] | None = None,
+) -> dict[str, TrackedBlob]:
+    session = active_inspection_session(root)
+    if session is not None:
+        key = IdentityKey(identity.mode, identity.tree_digest)
+        if (cached := session.by_path.get(key)) is not None:
+            return cached
+        resolved_blobs = _blobs_for_identity(root, identity) if blobs is None else blobs
+        mapping = {blob.path: blob for blob in resolved_blobs}
+        session.by_path[key] = mapping
+        return mapping
+    resolved_blobs = _blobs_for_identity(root, identity) if blobs is None else blobs
+    return {blob.path: blob for blob in resolved_blobs}
+
+
+def _session_indexed_files(root: Path) -> _IndexedFiles:
+    if (session := active_inspection_session(root)) is None:
+        return _indexed_files(root)
+    index_file = os.environ.get("GIT_INDEX_FILE")  # ruff: ignore[banned-api] -- Native pre-commit hooks select the prospective commit with this Git-owned environment variable.
+    if (cached := session.indexed_by_env.get(index_file)) is not None:
+        return _IndexedFiles(cached.blobs, cached.digest)
+    blobs, digest = _indexed_files(root)
+    by_path = {blob.path: blob for blob in blobs}
+    session.indexed_by_env[index_file] = CachedIndex(blobs, digest, by_path)
+    session.by_path[IdentityKey("git-index", digest)] = by_path
+    return _IndexedFiles(blobs, digest)
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingTree:
+    prefix: str
+    prefix_bytes: NonNegativeInt
+    tree_oid: str
+
+
+@dataclass(frozen=True, slots=True)
+class _BinaryTreeEntry:
+    mode: bytes
+    name_bytes: bytes
+    oid_hex: str
+    next_pos: NonNegativeInt
+
+
+def _walk_tree_blobs(session: InspectionSession, tree_digest: str) -> tuple[TrackedBlob, ...]:
+    oid_byte_len = len(tree_digest) // 2
+    pending: list[_PendingTree] = [_PendingTree("", 0, tree_digest)]
+    blobs: list[TrackedBlob] = []
+    path_bytes = 0
+    remaining_tree_bytes = _MAX_TREE_OUTPUT_BYTES
+    while pending:
+        batch = pending
+        pending = []
+        tree_batch = session.reader.read_tree_objects(
+            tuple(item.tree_oid for item in batch),
+            remaining_bytes=remaining_tree_bytes,
+        )
+        remaining_tree_bytes -= tree_batch.used_bytes
+        for item, raw in zip(batch, tree_batch.trees, strict=True):
+            path_bytes = _parse_binary_tree_entries(
+                raw,
+                item=item,
+                oid_byte_len=oid_byte_len,
+                pending=pending,
+                blobs=blobs,
+                path_bytes=path_bytes,
+            )
+    if any(canonical_path(blob.path) != blob.path for blob in blobs):
+        ConfigurationError.fail("tracked paths must already be canonical")
+    if len(blobs) != len({blob.path.casefold() for blob in blobs}):
+        ConfigurationError.fail("tracked paths collide after normalization")
+    return tuple(sorted(blobs, key=attrgetter("path")))
+
+
+def _parse_binary_tree_entries(  # ruff: ignore[too-many-arguments] - linear Git tree entry parser
+    raw: bytes,
+    *,
+    item: _PendingTree,
+    oid_byte_len: int,
+    pending: list[_PendingTree],
+    blobs: list[TrackedBlob],
+    path_bytes: int,
+) -> int:
+    pos = 0
+    length = len(raw)
+    while pos < length:
+        entry = _next_binary_tree_entry(raw, pos, oid_byte_len)
+        pos = entry.next_pos
+        try:
+            name = entry.name_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            ConfigurationError.fail("tracked paths must be UTF-8")
+        full_path = f"{item.prefix}{name}"
+        if entry.mode in {b"40000", b"040000"}:
+            pending.append(
+                _PendingTree(
+                    f"{full_path}/",
+                    item.prefix_bytes + len(entry.name_bytes) + 1,
+                    entry.oid_hex,
+                )
+            )
+            continue
+        _validate_binary_tree_leaf_mode(entry.mode, full_path)
+        path_bytes = _append_tree_blob(
+            blobs,
+            full_path=full_path,
+            oid_hex=entry.oid_hex,
+            encoded_path_size=item.prefix_bytes + len(entry.name_bytes),
+            path_bytes=path_bytes,
+        )
+    return path_bytes
+
+
+def _next_binary_tree_entry(raw: bytes, pos: int, oid_byte_len: int) -> _BinaryTreeEntry:
+    space = raw.find(b" ", pos)
+    nul = -1 if space == -1 else raw.find(b"\0", space + 1)
+    oid_end = nul + 1 + oid_byte_len
+    if space == -1 or nul == -1 or oid_end > len(raw):
+        ConfigurationError.fail("Git tree output is malformed")
+    return _BinaryTreeEntry(
+        mode=raw[pos:space],
+        name_bytes=raw[space + 1 : nul],
+        oid_hex=raw[nul + 1 : oid_end].hex(),
+        next_pos=oid_end,
+    )
+
+
+def _validate_binary_tree_leaf_mode(mode: bytes, full_path: str) -> None:
+    if mode == b"120000":
+        ConfigurationError.fail(f"tracked path is a symlink: {full_path}")
+    if mode not in {b"100644", b"100755"}:
+        ConfigurationError.fail(f"tracked path is not a regular file: {full_path}")
+
+
+def _append_tree_blob(
+    blobs: list[TrackedBlob],
+    *,
+    full_path: str,
+    oid_hex: str,
+    encoded_path_size: int,
+    path_bytes: int,
+) -> int:
+    if encoded_path_size > _MAX_PATH_BYTES:
+        ConfigurationError.fail("tracked path exceeds the 4096-byte safety limit")
+    updated_bytes = path_bytes + encoded_path_size
+    if updated_bytes > _MAX_TOTAL_PATH_BYTES:
+        ConfigurationError.fail("tracked paths exceed the 16 MiB aggregate safety limit")
+    blobs.append(TrackedBlob(path=full_path, object_id=oid_hex))
+    if len(blobs) > _MAX_FILES:
+        ConfigurationError.fail("repository exceeds the 100000 tracked-file safety limit")
+    return updated_bytes
 
 
 def _indexed_files(root: Path) -> _IndexedFiles:
@@ -678,26 +896,23 @@ def _indexed_files(root: Path) -> _IndexedFiles:
         environment=environment,
     )
     try:
-        records = deque(filter(None, payload.decode("utf-8").split("\0")))
+        records = [record for record in payload.decode("utf-8").split("\0") if record]
     except UnicodeDecodeError:
         ConfigurationError.fail("tracked paths must be UTF-8")
     if len(records) > _MAX_FILES:
         ConfigurationError.fail("repository exceeds the 100000 tracked-file safety limit")
     parsed: list[tuple[str, TrackedBlob]] = []
     path_bytes = 0
-    while records:
-        record = records.popleft()
+    for record in records:
         parsed_record = _parse_index_record(record)
         path_bytes += parsed_record.encoded_path_size
         if path_bytes > _MAX_TOTAL_PATH_BYTES:
             ConfigurationError.fail("tracked paths exceed the 16 MiB aggregate safety limit")
         parsed.append((parsed_record.mode, parsed_record.blob))
-    canonical = tuple(canonical_path(blob.path) for _mode, blob in parsed)
-    if canonical != tuple(blob.path for _mode, blob in parsed):
+    if any(canonical_path(blob.path) != blob.path for _mode, blob in parsed):
         ConfigurationError.fail("tracked paths must already be canonical")
-    if len(canonical) != len(set(canonical)) or len(canonical) != len(
-        {path.casefold() for path in canonical}
-    ):
+    paths = [blob.path for _mode, blob in parsed]
+    if len(paths) != len(set(paths)) or len(paths) != len({path.casefold() for path in paths}):
         ConfigurationError.fail("tracked paths collide after normalization")
     ordered = tuple(sorted(parsed, key=lambda item: item[1].path))
     digest = hashlib.sha256(b"repo-standards-git-index-v1\0")
@@ -725,9 +940,7 @@ def _parse_index_record(record: str) -> _IndexRecord:
         ConfigurationError.fail(f"tracked path is a Git submodule: {path}")
     if mode not in {"100644", "100755"}:
         ConfigurationError.fail(f"tracked path has an unsupported Git mode: {path}")
-    if len(object_id) not in {40, 64} or any(
-        character not in "0123456789abcdef" for character in object_id
-    ):
+    if _GIT_OBJECT_ID.match(object_id) is None:
         ConfigurationError.fail("Git index object ID is malformed")
     encoded_path_size = len(path.encode("utf-8"))
     if encoded_path_size > _MAX_PATH_BYTES:
@@ -992,8 +1205,7 @@ def parse_workspace_metadata(relative: str, content: bytes) -> WorkspaceEvidence
 
 
 def _pnpm_workspace(relative: str, content: bytes) -> WorkspaceEvidence | None:
-    document = _pnpm_document(content)
-    packages = document.packages
+    packages = _pnpm_document(content).packages
     members = [item for item in packages if not item.startswith("!") or item.startswith("!(")]
     excludes = [
         item.removeprefix("!")
@@ -1015,8 +1227,7 @@ def _pnpm_workspace(relative: str, content: bytes) -> WorkspaceEvidence | None:
 def _pnpm_document(content: bytes) -> _PnpmWorkspace:
     loader = yaml.SafeLoader(content.decode("utf-8"))
     try:
-        node = loader.get_single_node()
-        if node is None:
+        if (node := loader.get_single_node()) is None:
             return _PnpmWorkspace.model_validate(None)
         _unique_pnpm_selectors(node)
         return _PnpmWorkspace.model_validate(loader.construct_document(node))  # pyright: ignore[reportUnknownMemberType] -- validate PyYAML's untyped result after duplicate-selector checks.
@@ -1160,6 +1371,21 @@ def _query_blob_sizes(
     *,
     failure: str,
 ) -> dict[str, int]:
+    session = active_inspection_session(root)
+    if session is not None:
+        sizes: dict[str, int] = {}
+        missing: list[str] = []
+        for blob in blobs:
+            cached = session.blob_sizes.get(blob.object_id)
+            if cached is not None:
+                sizes[blob.object_id] = cached
+            else:
+                missing.append(blob.object_id)
+        if missing:
+            fetched = session.reader.query_blob_sizes(tuple(missing), failure=failure)
+            session.blob_sizes.update(fetched)
+            sizes.update(fetched)
+        return sizes
     git_executable = _required_git_executable()
     try:
         result = _run_git_batch(
@@ -1180,6 +1406,21 @@ def _read_blob_contents(
     *,
     failure: str,
 ) -> dict[str, bytes]:
+    session = active_inspection_session(root)
+    if session is not None:
+        contents: dict[str, bytes] = {}
+        missing: list[str] = []
+        for blob in blobs:
+            cached = session.blob_contents.get(blob.object_id)
+            if cached is not None:
+                contents[blob.object_id] = cached
+            else:
+                missing.append(blob.object_id)
+        if missing:
+            fetched = session.reader.read_blob_contents(tuple(missing), sizes, failure=failure)
+            session.blob_contents.update(fetched)
+            contents.update(fetched)
+        return contents
     try:
         result = _run_git_batch(
             root,
