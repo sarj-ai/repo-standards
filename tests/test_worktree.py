@@ -283,3 +283,56 @@ def test_audit_command_exit_code(layout: Path, tmp_path: Path) -> None:
 def test_worktree_group_is_absent_from_catalog() -> None:
     catalog = build_catalog(app, package_version="9.8.7")
     assert all(not item.command_id.startswith("worktree") for item in catalog.commands)
+
+
+def test_create_fetches_only_needed_branch_not_unrelated_refs(layout: Path, tmp_path: Path) -> None:
+    seed = tmp_path / "seed"
+    origin = tmp_path / "origin.git"
+    _git(seed, "checkout", "-b", "feat/unrelated-remote")
+    _commit(seed, "unrelated")
+    _git(seed, "push", str(origin), "feat/unrelated-remote")
+    _git(seed, "checkout", "main")
+    latest_main = _commit(seed, "latest main")
+    _git(seed, "push", str(origin), "main")
+
+    target = create(layout, "fix/single-ref-fetch")
+    assert _git(target, "rev-parse", "HEAD").stdout.strip() == latest_main
+    assert (
+        _git(
+            layout,
+            "show-ref",
+            "--verify",
+            "--quiet",
+            "refs/remotes/origin/feat/unrelated-remote",
+            check=False,
+        ).returncode
+        != 0
+    )
+
+
+def test_create_fetches_existing_remote_branch_without_pulling_unrelated_refs(
+    layout: Path, tmp_path: Path
+) -> None:
+    seed = tmp_path / "seed"
+    origin = tmp_path / "origin.git"
+    _git(seed, "checkout", "-b", "feat/unrelated-two")
+    _commit(seed, "unrelated two")
+    _git(seed, "push", str(origin), "feat/unrelated-two")
+    _git(seed, "checkout", "main")
+    _git(seed, "checkout", "-b", "feat/target-remote")
+    target_sha = _commit(seed, "target remote")
+    _git(seed, "push", str(origin), "feat/target-remote")
+
+    target = create(layout, "feat/target-remote")
+    assert _git(target, "rev-parse", "HEAD").stdout.strip() == target_sha
+    assert (
+        _git(
+            layout,
+            "show-ref",
+            "--verify",
+            "--quiet",
+            "refs/remotes/origin/feat/unrelated-two",
+            check=False,
+        ).returncode
+        != 0
+    )
