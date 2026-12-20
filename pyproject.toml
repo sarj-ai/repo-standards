@@ -42,7 +42,7 @@ dev = [
     "pre-commit>=4.7.0,<5",
     "pytest>=9.2.0",
     "pytest-xdist==3.8.0",
-  "ruff>=0.17.6",
+  "ruff>=0.17.7",
 ]
 
 [build-system]
@@ -89,12 +89,12 @@ extend-select = ["B", "E", "F", "I", "PERF", "PL", "RUF", "S", "SIM", "UP"]
   "f-string-in-exception",
   "line-too-long",
   "print",
-  "raise-vanilla-args",
-  "raw-string-in-exception",
+  "raise-exception-with-message",
+  "string-literal-in-exception",
   "start-process-with-partial-path",
   "suspicious-subprocess-import",
   "suspicious-url-open-usage",
-  "too-many-arguments",
+  "too-many-parameters",
   "too-many-locals",
 ]
 # This dependency-free release bootstrap has typed validation around its

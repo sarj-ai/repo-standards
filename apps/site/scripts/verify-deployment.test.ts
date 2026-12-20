@@ -64,15 +64,19 @@ await test("retries a stale deployment before accepting the expected commit", as
 });
 
 await test("fails closed after the retry budget is exhausted", async () => {
+  const pauses: number[] = [];
   await assert.rejects(
     verifyDeployment({
       attempts: 2,
       expectedCommit: COMMIT,
-      pause: () => undefined,
+      pause: (milliseconds) => {
+        pauses.push(milliseconds);
+      },
       request: () => response({}, 503),
     }),
     /reference endpoints are unavailable/u,
   );
+  assert.deepEqual(pauses, [3000]);
 });
 
 await test("rejects ambiguous deployment identities before network access", async () => {

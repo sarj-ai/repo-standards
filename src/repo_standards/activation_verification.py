@@ -87,7 +87,7 @@ def _text(value: object) -> str:
 
 
 def _require(
-    condition: bool,  # ruff: ignore[boolean-type-hint-positional-argument] -- assertion predicate.
+    condition: bool,  # ruff: ignore[boolean-annotated-positional-parameter] -- assertion predicate.
 ) -> None:
     if not condition:
         raise InvalidActivationError

@@ -110,7 +110,7 @@ def _initialize(root: Path) -> str:
     return _commit(root, "base")
 
 
-def _event(  # ruff: ignore[too-many-arguments] - fixture keeps provider evidence explicit
+def _event(  # ruff: ignore[too-many-parameters] - fixture keeps provider evidence explicit
     path: Path,
     *,
     base: str,

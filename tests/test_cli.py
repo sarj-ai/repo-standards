@@ -272,7 +272,7 @@ transition_actors = ["release-automation[bot]"]
     return _git(repository, "rev-parse", "HEAD")
 
 
-def _review_policy_evidence(  # ruff: ignore[too-many-arguments] - focused fixture controls independent evidence
+def _review_policy_evidence(  # ruff: ignore[too-many-parameters] - focused fixture controls independent evidence
     repository: Path,
     *,
     head: str,
@@ -326,7 +326,7 @@ def _review_policy_evidence(  # ruff: ignore[too-many-arguments] - focused fixtu
     return evidence
 
 
-def _promotion_evidence(  # ruff: ignore[too-many-arguments] - independent trusted identity and source evidence
+def _promotion_evidence(  # ruff: ignore[too-many-parameters] - independent trusted identity and source evidence
     repository: Path,
     *,
     head: str,

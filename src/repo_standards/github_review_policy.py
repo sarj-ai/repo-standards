@@ -202,7 +202,7 @@ class CollectedEvidence:
 
 
 class _NoArtifactRedirect(HTTPRedirectHandler):
-    def redirect_request(  # ruff: ignore[no-self-use,too-many-positional-arguments] -- urllib override signature
+    def redirect_request(  # ruff: ignore[unused-self,too-many-positional-parameters] -- urllib override signature
         self,
         req: Request,
         fp: object,  # sarj-noqa: SARJ528 -- unused urllib callback argument.

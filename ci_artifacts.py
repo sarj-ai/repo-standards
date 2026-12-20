@@ -371,7 +371,7 @@ def _find_artifact(
     return Artifact(CIArtifactId(positive_integer(artifact.get("id"))), CIArtifactDigest(digest))
 
 
-def reuse(  # ruff: ignore[too-many-arguments] -- explicit artifact identity plus bounded wait and injected transport.
+def reuse(  # ruff: ignore[too-many-parameters] -- explicit artifact identity plus bounded wait and injected transport.
     repository: str,
     sha: str,
     kind: ArtifactKind,

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from dataclasses import replace
 from datetime import date
 
@@ -95,7 +93,7 @@ def _reject_uncapped_exceptions(diagnostics: tuple[Diagnostic, ...], manifest: M
         ConfigurationError.fail(f"exceptions are not accepted for {', '.join(rejected)}")
 
 
-def analyze(  # ruff: ignore[too-many-arguments] - explicit rule activation is a safety boundary
+def analyze(  # ruff: ignore[too-many-parameters] - explicit rule activation is a safety boundary
     manifest: Manifest,
     policy: Policy,
     *,

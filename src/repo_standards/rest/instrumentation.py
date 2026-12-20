@@ -147,7 +147,7 @@ class _ValidatedFiles(NamedTuple):
     total_bytes: int
 
 
-def _framework_capability(  # ruff: ignore[too-many-arguments] - immutable capability fields
+def _framework_capability(  # ruff: ignore[too-many-parameters] - immutable capability fields
     capability_id: InstrumentationCapabilityId,
     language: Language,
     framework: str,

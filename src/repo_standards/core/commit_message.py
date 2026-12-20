@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -243,8 +241,7 @@ def _temporary_commit_result(content: bytes) -> CommitMessageResult | None:
 
 
 def _merge_in_progress(root: Path, *, message_file: Path) -> bool:
-    executable = shutil.which("git")
-    if executable is None:
+    if (executable := shutil.which("git")) is None:
         return False
     try:
         completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed read-only query

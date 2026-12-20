@@ -37,11 +37,9 @@ def load_trusted_base_manifest(root: Path, base_sha: GitObjectId) -> TrustedBase
     if not resolved.is_dir():
         ConfigurationError.fail("repository root must be a directory")
     _git(root=resolved, arguments=("cat-file", "-e", f"{base_sha}^{{commit}}"))
-    object_id = _manifest_object_id(resolved, base_sha)
-    if object_id is None:
+    if (object_id := _manifest_object_id(resolved, base_sha)) is None:
         return TrustedBaseManifest(base_sha=base_sha, manifest=None)
-    size_output = _git(root=resolved, arguments=("cat-file", "-s", object_id))
-    encoded_size = size_output.strip()
+    encoded_size = _git(root=resolved, arguments=("cat-file", "-s", object_id)).strip()
     if _SIZE.fullmatch(encoded_size) is None:
         ConfigurationError.fail("Git returned a malformed trusted manifest size")
     if int(encoded_size) > MAXIMUM_MANIFEST_BYTES:

@@ -33,8 +33,7 @@ def resolve_local_advisory_context(
     resolved = root.resolve(strict=True)
     if not resolved.is_dir():
         ConfigurationError.fail("repository root must be a directory")
-    shallow = _git(resolved, "rev-parse", "--is-shallow-repository").strip()
-    if shallow != b"false":
+    if _git(resolved, "rev-parse", "--is-shallow-repository").strip() != b"false":
         ConfigurationError.fail("Git history is shallow; local analysis is inconclusive")
     branch = _git(resolved, "branch", "--show-current").decode("utf-8").strip()
     head_ref = branch or "HEAD"
