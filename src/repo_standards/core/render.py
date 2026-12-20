@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import asdict
 from heapq import nsmallest
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
@@ -82,7 +81,17 @@ def analysis_outcome_schema(*, repeat_required_members: bool) -> list[_OutcomeSc
 
 
 def diagnostic_dict(diagnostic: Diagnostic) -> dict[str, JSONValue]:
-    exception = asdict(diagnostic.exception) if diagnostic.exception is not None else None
+    exception = (
+        {
+            "owner": diagnostic.exception.owner,
+            "issue": diagnostic.exception.issue,
+            "reason": diagnostic.exception.reason,
+            "created_on": diagnostic.exception.created_on,
+            "expires_on": diagnostic.exception.expires_on,
+        }
+        if diagnostic.exception is not None
+        else None
+    )
     remediation = {
         "summary": diagnostic.remediation.summary,
         "steps": list(diagnostic.remediation.steps),

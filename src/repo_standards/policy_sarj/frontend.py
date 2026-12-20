@@ -740,7 +740,7 @@ def unreferenced_public_assets_diagnostics(
     return tuple(diagnostics)
 
 
-def _diagnostic(  # ruff: ignore[too-many-arguments] - explicit diagnostic fields
+def _diagnostic(  # ruff: ignore[too-many-parameters] - explicit diagnostic fields
     *,
     rule: RuleDefinition,
     components: ComponentIndex,

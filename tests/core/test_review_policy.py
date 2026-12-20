@@ -31,7 +31,7 @@ MIGRATION_ROOTS = (
 PLATFORM_POLICY = ReviewPolicyConfig(migration_roots=MIGRATION_ROOTS)
 
 
-def _evidence(  # ruff: ignore[too-many-arguments] - evidence dimensions are independently varied
+def _evidence(  # ruff: ignore[too-many-parameters] - evidence dimensions are independently varied
     *,
     changed_paths: tuple[str, ...] = ("README.md",),
     current_head_sha: GitObjectId | None = HEAD,

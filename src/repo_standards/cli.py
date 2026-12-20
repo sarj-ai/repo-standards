@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
 from heapq import nsmallest
@@ -93,6 +93,7 @@ from repo_standards.core.pull_request_documentation import (
     analyze_pull_request_documentation,
 )
 from repo_standards.core.pull_request_size import (
+    PullRequestCategorySize,
     PullRequestFileSize,
     PullRequestSize,
     analyze_pull_request_size,
@@ -126,6 +127,8 @@ from repo_standards.repository.analysis import (
     select_analysis,
 )
 from repo_standards.rest import (
+    DetectedInstrumentation,
+    InstrumentationCapability,
     InstrumentationDetectionReport,
     TrackedFile as RestTrackedFile,
     detect_instrumentation,
@@ -403,7 +406,14 @@ def worktree_audit_command(organization: Annotated[Path, typer.Argument()]) -> N
     from repo_standards.worktree import audit  # ruff: ignore[import-outside-top-level] - defer worktree operations for other commands.
 
     rows = audit(organization)
-    typer.echo(canonical_json([asdict(row) for row in rows]))
+    typer.echo(
+        canonical_json(
+            [
+                {"path": row.path, "branch": row.branch, "state": row.state, "fix": row.fix}
+                for row in rows
+            ]
+        )
+    )
     if rows:
         raise typer.Exit(1)
 
@@ -411,7 +421,7 @@ def worktree_audit_command(organization: Annotated[Path, typer.Argument()]) -> N
 @app.command("commit-message")
 def commit_message_command(
     message_file: Annotated[Path, typer.Argument(help="Git commit-message file to validate.")],
-    fix_safe: Annotated[  # ruff: ignore[boolean-default-value-positional-argument] - Typer option
+    fix_safe: Annotated[  # ruff: ignore[boolean-positional-parameter-default] - Typer option
         bool,
         typer.Option(
             "--fix-safe/--no-fix-safe",
@@ -419,7 +429,7 @@ def commit_message_command(
         ),
     ] = False,
     output_format: Annotated[OutputFormat, typer.Option("--format")] = OutputFormat.TEXT,
-    advise: Annotated[  # ruff: ignore[boolean-default-value-positional-argument] - explicit opt-in advisory
+    advise: Annotated[  # ruff: ignore[boolean-positional-parameter-default] - explicit opt-in advisory
         bool,
         typer.Option("--advise", help="Advise on descriptive subject length without blocking."),
     ] = False,
@@ -440,7 +450,13 @@ def commit_message_command(
         subject_advisories(result.header) if advise and is_commit_message_satisfied(result) else ()
     )
     if advise:
-        payload = {**payload, "advisories": [asdict(advice) for advice in advisories]}
+        payload = {
+            **payload,
+            "advisories": [
+                {"code": advice.code, "message": advice.message, "remediation": advice.remediation}
+                for advice in advisories
+            ],
+        }
     if output_format is OutputFormat.TEXT:
         rendered = _render_commit_message(result)
         if rendered:
@@ -489,7 +505,10 @@ def _commit_message_payload(
             "replacement_message": replacement,
             "replacement_header": replacement,
         },
-        "findings": [asdict(finding) for finding in commit_message_findings(result)],
+        "findings": [
+            {"code": finding.code, "message": finding.message, "remediation": finding.remediation}
+            for finding in commit_message_findings(result)
+        ],
     }
 
 
@@ -562,7 +581,15 @@ def pull_request_text_command(
         },
         "summary": {
             "body_characters": len(body),
-            "description": asdict(description) if description is not None else None,
+            "description": (
+                {
+                    "prose_characters": description.prose_characters,
+                    "code_examples": description.code_examples,
+                    "invalid_code_examples": description.invalid_code_examples,
+                }
+                if description is not None
+                else None
+            ),
         },
         "warnings": warnings,
     }
@@ -595,7 +622,7 @@ def _read_pull_request_body(path: Path) -> str:
 
 
 @pull_request_app.command("size")
-def pull_request_size_command(  # ruff: ignore[too-many-arguments,too-many-positional-arguments] - Typer command options stay explicit
+def pull_request_size_command(  # ruff: ignore[too-many-parameters,too-many-positional-parameters] - Typer command options stay explicit
     root: Annotated[Path, typer.Argument()] = Path(),
     base: Annotated[str, typer.Option(help="Trusted base revision used for diff and policy.")] = "",
     head: Annotated[str, typer.Option(help="Head revision to compare with the base.")] = "HEAD",
@@ -704,13 +731,7 @@ def _pull_request_size_payload(
             "excluded_deletions": summary.excluded_deletions,
             "binary_files": summary.binary_files,
         },
-        "categories": [
-            {
-                **asdict(category),
-                "lines": category.lines,
-            }
-            for category in result.category_sizes()
-        ],
+        "categories": [_category_size_payload(category) for category in result.category_sizes()],
         "directories": [
             {
                 "path": directory.path,
@@ -721,18 +742,17 @@ def _pull_request_size_payload(
                 "excluded_lines": directory.excluded_lines,
                 "total_lines": directory.total_lines,
                 "categories": [
-                    {
-                        **asdict(category),
-                        "lines": category.lines,
-                    }
-                    for category in directory.categories
+                    _category_size_payload(category) for category in directory.categories
                 ],
             }
             for directory in result.directory_sizes()
         ],
         "files": [
             {
-                **asdict(item),
+                "path": item.path,
+                "additions": item.additions,
+                "deletions": item.deletions,
+                "category": item.category,
                 "lines": item.lines,
             }
             for item in result.files
@@ -746,6 +766,16 @@ def _pull_request_size_payload(
             }
             for item in largest
         ],
+    }
+
+
+def _category_size_payload(category: PullRequestCategorySize) -> dict[str, JSONValue]:
+    return {
+        "category": category.category,
+        "changed_files": category.changed_files,
+        "additions": category.additions,
+        "deletions": category.deletions,
+        "lines": category.lines,
     }
 
 
@@ -878,7 +908,7 @@ def _trusted_review_policy(
 
 
 @pull_request_app.command("review-policy")
-def pull_request_review_policy_command(  # ruff: ignore[too-many-arguments,too-many-positional-arguments] - trusted inputs stay explicit
+def pull_request_review_policy_command(  # ruff: ignore[too-many-parameters,too-many-positional-parameters] - trusted inputs stay explicit
     root: Annotated[Path, typer.Argument()] = Path(),
     base: Annotated[str, typer.Option(help="Exact trusted base commit SHA.")] = "",
     head: Annotated[str, typer.Option(help="Exact evaluated pull-request head commit SHA.")] = "",
@@ -1205,7 +1235,7 @@ def _review_policy_merge_ready(
     )
 
 
-def _pull_request_review_policy_payload(  # ruff: ignore[too-many-arguments] - receipt inputs are distinct evidence domains
+def _pull_request_review_policy_payload(  # ruff: ignore[too-many-parameters] - receipt inputs are distinct evidence domains
     *,
     base: str,
     size: PullRequestSize | None,
@@ -1424,7 +1454,7 @@ def pull_request_push_command(
 
 
 @pull_request_app.command("commits")
-def pull_request_commits_command(  # ruff: ignore[too-many-arguments,too-many-positional-arguments] - Typer command options stay explicit
+def pull_request_commits_command(  # ruff: ignore[too-many-parameters,too-many-positional-parameters] - Typer command options stay explicit
     root: Annotated[Path, typer.Argument()] = Path(),
     base: Annotated[str, typer.Option(help="Exact pull-request base revision.")] = "",
     head: Annotated[str, typer.Option(help="Exact pull-request head revision.")] = "HEAD",
@@ -1452,11 +1482,11 @@ def pull_request_commits_command(  # ruff: ignore[too-many-arguments,too-many-po
         Path | None,
         typer.Option(help="GitHub Actions event payload containing exact pull-request evidence."),
     ] = None,
-    advisory: Annotated[  # ruff: ignore[boolean-default-value-positional-argument] - Typer renders this as an option
+    advisory: Annotated[  # ruff: ignore[boolean-positional-parameter-default] - Typer renders this as an option
         bool,
         typer.Option(help="Report policy findings without a nonzero policy exit."),
     ] = False,
-    quiet: Annotated[  # ruff: ignore[boolean-default-value-positional-argument] - Typer renders this as an option
+    quiet: Annotated[  # ruff: ignore[boolean-positional-parameter-default] - Typer renders this as an option
         bool,
         typer.Option(help="Suppress output only when analysis completes successfully."),
     ] = False,
@@ -1533,7 +1563,7 @@ def pull_request_commits_command(  # ruff: ignore[too-many-arguments,too-many-po
         raise typer.Exit(1)
 
 
-def _resolve_pull_request_commits_request(  # ruff: ignore[too-many-arguments] - CLI evidence remains explicit
+def _resolve_pull_request_commits_request(  # ruff: ignore[too-many-parameters] - CLI evidence remains explicit
     *,
     root: Path,
     base: str,
@@ -1799,7 +1829,9 @@ def _pull_request_commits_payload(
             {
                 "object_id": finding.object_id,
                 "subject": finding.subject,
-                **asdict(finding.finding),
+                "code": finding.finding.code,
+                "message": finding.finding.message,
+                "remediation": finding.finding.remediation,
             }
             for finding in result.commit_message_findings
         ]
@@ -2099,7 +2131,9 @@ def rest_discover_command(
             }
             for path in candidates
         ],
-        "instrumentation_candidates": [asdict(item) for item in detection.candidates],
+        "instrumentation_candidates": [
+            _instrumentation_payload(item) for item in detection.candidates
+        ],
         "summary": {
             "contract_candidates": len(candidates),
             "instrumentation_candidates": len(detection.candidates),
@@ -2115,6 +2149,30 @@ def rest_discover_command(
     typer.echo(canonical_json(payload))
     if completion != "complete":
         raise typer.Exit(2)
+
+
+def _capability_payload(item: InstrumentationCapability) -> dict[str, JSONValue]:
+    return {
+        "capability_id": item.capability_id,
+        "language": item.language,
+        "framework": item.framework,
+        "support": item.support,
+        "runtime_integration": item.runtime_integration,
+        "static_coverage": item.static_coverage,
+        "trust": item.trust,
+        "setup_guidance": list(item.setup_guidance),
+        "limitations": list(item.limitations),
+    }
+
+
+def _instrumentation_payload(item: DetectedInstrumentation) -> dict[str, JSONValue]:
+    return {
+        "capability": _capability_payload(item.capability),
+        "evidence": [
+            {"path": evidence.path, "kind": evidence.kind, "value": evidence.value}
+            for evidence in item.evidence
+        ],
+    }
 
 
 @rest_app.command("doctor")
@@ -2163,8 +2221,8 @@ def rest_doctor_command(root: Annotated[Path, typer.Argument()] = Path()) -> Non
             ),
         ),
         "application_code_executed": False,
-        "capabilities": [asdict(item) for item in instrumentation_capabilities()],
-        "detected": [asdict(item) for item in detection.candidates],
+        "capabilities": [_capability_payload(item) for item in instrumentation_capabilities()],
+        "detected": [_instrumentation_payload(item) for item in detection.candidates],
         "coverage": {
             "status": "partial",
             "reason_codes": ["manifest-and-committed-artifact-evidence-only"],
@@ -2219,7 +2277,7 @@ def _execution_issue(
 
 
 @app.command()
-def check(  # ruff: ignore[too-many-arguments,too-many-positional-arguments] - Typer CLI boundary
+def check(  # ruff: ignore[too-many-parameters,too-many-positional-parameters] - Typer CLI boundary
     root: Annotated[Path, typer.Argument()] = Path(),
     manifest: Annotated[str, typer.Option()] = ".repo-standards/repository.toml",
     baseline: Annotated[str, typer.Option()] = ".repo-standards/baseline.json",
@@ -2230,7 +2288,7 @@ def check(  # ruff: ignore[too-many-arguments,too-many-positional-arguments] - T
         str | None,
         typer.Option("--base", help="Base for Makefiles and new SQL migrations; staged uses HEAD."),
     ] = None,
-    staged: Annotated[  # ruff: ignore[boolean-default-value-positional-argument] - Typer option
+    staged: Annotated[  # ruff: ignore[boolean-positional-parameter-default] - Typer option
         bool,
         typer.Option(
             help="Analyze the exact staged Git index; ignore unstaged and untracked bytes."
@@ -2243,7 +2301,7 @@ def check(  # ruff: ignore[too-many-arguments,too-many-positional-arguments] - T
             help="Activate a current rule ID for this run.",
         ),
     ] = None,
-    ratchet_warnings: Annotated[  # ruff: ignore[boolean-default-value-positional-argument] - explicit CLI opt-in, separate from severity.
+    ratchet_warnings: Annotated[  # ruff: ignore[boolean-positional-parameter-default] - explicit CLI opt-in, separate from severity.
         bool,
         typer.Option(
             "--ratchet-warnings", help="Include active warnings in --mode ratchet comparisons."
@@ -2305,16 +2363,16 @@ def check(  # ruff: ignore[too-many-arguments,too-many-positional-arguments] - T
 
 
 @app.command("baseline")
-def create_baseline(  # ruff: ignore[too-many-arguments,too-many-positional-arguments] - explicit inert CLI boundary
+def create_baseline(  # ruff: ignore[too-many-parameters,too-many-positional-parameters] - explicit inert CLI boundary
     root: Annotated[Path, typer.Argument()] = Path(),
     manifest: Annotated[str, typer.Option()] = ".repo-standards/repository.toml",
     as_of: Annotated[str | None, typer.Option(help="Deterministic YYYY-MM-DD")] = None,
-    staged: Annotated[  # ruff: ignore[boolean-default-value-positional-argument] - select exact index bytes.
+    staged: Annotated[  # ruff: ignore[boolean-positional-parameter-default] - select exact index bytes.
         bool,
         typer.Option(help="Read the staged Git index instead of the committed HEAD tree."),
     ] = False,
     enable_rule: Annotated[list[str] | None, typer.Option("--enable-rule")] = None,
-    ratchet_warnings: Annotated[  # ruff: ignore[boolean-default-value-positional-argument] - explicit comparison contract.
+    ratchet_warnings: Annotated[  # ruff: ignore[boolean-positional-parameter-default] - explicit comparison contract.
         bool,
         typer.Option(
             "--ratchet-warnings", help="Include active warnings in the reviewed baseline."
@@ -2347,7 +2405,7 @@ def create_baseline(  # ruff: ignore[too-many-arguments,too-many-positional-argu
 
 
 @app.command("report")
-def report_command(  # ruff: ignore[too-many-arguments,too-many-positional-arguments] - Typer CLI boundary
+def report_command(  # ruff: ignore[too-many-parameters,too-many-positional-parameters] - Typer CLI boundary
     root: Annotated[Path, typer.Argument()] = Path(),
     manifest: Annotated[str, typer.Option()] = ".repo-standards/repository.toml",
     output_format: Annotated[OutputFormat, typer.Option("--format")] = OutputFormat.TEXT,
@@ -2380,7 +2438,7 @@ def report_command(  # ruff: ignore[too-many-arguments,too-many-positional-argum
     )
 
 
-def _run_check(  # ruff: ignore[too-many-arguments] - normalized CLI options
+def _run_check(  # ruff: ignore[too-many-parameters] - normalized CLI options
     *,
     root: Path,
     manifest_path: str,
@@ -2460,7 +2518,7 @@ def _run_check(  # ruff: ignore[too-many-arguments] - normalized CLI options
     return int(bool(completed.regressions))
 
 
-def _complete_analysis(  # ruff: ignore[too-many-arguments] - explicit analysis inputs
+def _complete_analysis(  # ruff: ignore[too-many-parameters] - explicit analysis inputs
     *,
     root: Path,
     manifest_path: str,
@@ -2598,7 +2656,7 @@ def _incomplete(policy_id: PolicyId, mode: Mode, issue: str) -> AnalysisReport:
     )
 
 
-def _render(  # ruff: ignore[too-many-arguments] - stable report envelope inputs
+def _render(  # ruff: ignore[too-many-parameters] - stable report envelope inputs
     report: AnalysisReport,
     output_format: OutputFormat,
     *,
@@ -2684,9 +2742,34 @@ def explain_rule(
                 },
             },
         ),
-        "rule": asdict(rule),
+        "rule": _rule_payload(rule),
     }
     typer.echo(json.dumps(payload, ensure_ascii=True, indent=2, sort_keys=True))
+
+
+def _rule_payload(rule: Rule) -> dict[str, JSONValue]:
+    return {
+        "rule_id": rule.rule_id,
+        "version": rule.version,
+        "default_severity": rule.default_severity,
+        "title": rule.title,
+        "description": rule.description,
+        "why": rule.why,
+        "fix": rule.fix,
+        "taxonomy": {"category_id": rule.taxonomy.category_id, "topic": rule.taxonomy.topic},
+        "examples": [
+            {
+                "example_id": example.example_id,
+                "title": example.title,
+                "language": example.language,
+                "before": example.before,
+                "after": example.after,
+                "expected_severity": example.expected_severity,
+            }
+            for example in rule.examples
+        ],
+        "references": list(rule.references),
+    }
 
 
 @app.command("rules")
@@ -2733,7 +2816,7 @@ def list_rules(
             "total": len(rules),
             "next_cursor": next_cursor,
         },
-        "rules": [asdict(item) for item in page],
+        "rules": [_rule_payload(item) for item in page],
     }
     typer.echo(canonical_json(payload))
 

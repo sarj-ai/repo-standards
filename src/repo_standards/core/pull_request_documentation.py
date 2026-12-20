@@ -100,8 +100,7 @@ def markdown_only_paths_for_revisions(root: Path, *, base: str, head: str) -> tu
 def _resolve_revision(root: Path, revision: str) -> GitObjectId:
     if not revision:
         ConfigurationError.fail("an exact pull-request base revision is required")
-    output = _git(root, "rev-parse", "--verify", f"{revision}^{{commit}}")
-    resolved = output.decode().strip()
+    resolved = _git(root, "rev-parse", "--verify", f"{revision}^{{commit}}").decode().strip()
     if _OBJECT_ID.fullmatch(resolved) is None:
         ConfigurationError.fail("Git returned a malformed revision")
     return GitObjectId(resolved)

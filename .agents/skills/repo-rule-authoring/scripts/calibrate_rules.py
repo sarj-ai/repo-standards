@@ -214,7 +214,7 @@ def _write_json(path: Path, payload: object, *, private: bool) -> None:
             path.chmod(_PRIVATE_MODE)
 
 
-def _evaluate(  # ruff: ignore[too-many-arguments] - explicit report boundaries are security inputs
+def _evaluate(  # ruff: ignore[too-many-parameters] - explicit report boundaries are security inputs
     *,
     rule_id: str,
     fixtures_passed: bool,
@@ -295,7 +295,7 @@ def verify(corpus: Annotated[Path, typer.Option(exists=True, dir_okay=False)]) -
 
 
 @app.command()
-def evaluate(  # ruff: ignore[too-many-arguments] - explicit CLI options are the public contract
+def evaluate(  # ruff: ignore[too-many-parameters] - explicit CLI options are the public contract
     corpus: Annotated[Path, typer.Option(exists=True, dir_okay=False)],
     rule: Annotated[str, typer.Option()],
     private_output: Annotated[Path, typer.Option()],

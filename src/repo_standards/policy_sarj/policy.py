@@ -212,7 +212,7 @@ _NON_OPERATIONAL_COMPONENT_KINDS = frozenset(
 )
 
 
-def _example(  # ruff: ignore[too-many-arguments] - keyword-only declarative fixture
+def _example(  # ruff: ignore[too-many-parameters] - keyword-only declarative fixture
     *,
     example_id: str,
     title: str,
@@ -1841,7 +1841,7 @@ def _tracked_artifact_diagnostics(
     return diagnostics
 
 
-def _verifier_or_script_test_diagnostics(  # ruff: ignore[too-many-arguments] - explicit candidate flags
+def _verifier_or_script_test_diagnostics(  # ruff: ignore[too-many-parameters] - explicit candidate flags
     path: str,
     component: Component | None,
     artifact_roots: _ArtifactRoots,
@@ -2166,7 +2166,7 @@ def _python_import_name(project_name: str) -> str | None:
     return normalized if re.fullmatch(r"[a-z0-9_]+", normalized) else None
 
 
-def _is_substantive_tracked_path(path: str, tracked_files: dict[str, bool]) -> bool:
+def _is_substantive_tracked_path(path: str, tracked_files: Mapping[str, bool]) -> bool:
     return tracked_files.get(path, False)
 
 
@@ -2338,14 +2338,14 @@ def _is_github_automation_path(path: str) -> bool:
     )
 
 
-_RULES_BY_ID: Final[dict[RuleId, Rule]] = {item.rule_id: item for item in RULES}
+_RULES_BY_ID: Final[Mapping[RuleId, Rule]] = {item.rule_id: item for item in RULES}
 
 
 def _rule(rule_id: RuleId) -> Rule:
     return _RULES_BY_ID[rule_id]
 
 
-def _repository_diagnostic(  # ruff: ignore[too-many-arguments] - fields are explicit
+def _repository_diagnostic(  # ruff: ignore[too-many-parameters] - fields are explicit
     *,
     rule_id: RuleId,
     component: Component | None,

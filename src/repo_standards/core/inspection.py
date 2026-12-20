@@ -56,7 +56,7 @@ from .parser import parse_baseline_bytes, parse_manifest_bytes
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
     from typing import IO
 
 
@@ -375,7 +375,7 @@ def _pull_request_templates(
 
 
 def _validate_documentation_entrypoints(
-    manifest: Manifest, by_path: dict[str, TrackedBlob]
+    manifest: Manifest, by_path: Mapping[str, TrackedBlob]
 ) -> None:
     if manifest.documentation is not None and not set(manifest.documentation.entrypoints).issubset(
         by_path
@@ -791,7 +791,7 @@ def _walk_tree_blobs(session: InspectionSession, tree_digest: str) -> tuple[Trac
     return tuple(sorted(blobs, key=attrgetter("path")))
 
 
-def _parse_binary_tree_entries(  # ruff: ignore[too-many-arguments] - linear Git tree entry parser
+def _parse_binary_tree_entries(  # ruff: ignore[too-many-parameters] - linear Git tree entry parser
     raw: bytes,
     *,
     item: _PendingTree,
@@ -1260,7 +1260,7 @@ def _pnpm_packages_key(node: Node) -> bool:
     return value == "packages"
 
 
-def _required_content(contents: dict[str, bytes], blob: TrackedBlob) -> bytes:
+def _required_content(contents: Mapping[str, bytes], blob: TrackedBlob) -> bytes:
     content = contents.get(blob.object_id)
     if content is None:
         ConfigurationError.fail("selected Git blob could not be read")
@@ -1493,7 +1493,7 @@ def _parse_batch_sizes(payload: bytes, blobs: tuple[TrackedBlob, ...]) -> dict[s
 
 
 def _parse_batch_contents(
-    payload: bytes, blobs: list[TrackedBlob], sizes: dict[str, int]
+    payload: bytes, blobs: Sequence[TrackedBlob], sizes: Mapping[str, int]
 ) -> dict[str, bytes]:
     stream = BytesIO(payload)
     contents: dict[str, bytes] = {}

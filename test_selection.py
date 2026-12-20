@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse  # ruff: ignore[banned-api] -- dependency-free developer and CI entry point.
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import datetime as dt
 import json
 from pathlib import Path
@@ -265,7 +265,13 @@ def main() -> int:
     root = Path(__file__).resolve().parent
     started = time.monotonic()
     plan = select_tests(root, base=args.base)
-    rendered = json.dumps(asdict(plan), sort_keys=True) + "\n"
+    rendered = (
+        json.dumps(
+            {"tests": plan.tests, "reason": plan.reason, "total_files": plan.total_files},
+            sort_keys=True,
+        )
+        + "\n"
+    )
     if args.report is not None:
         args.report.write_text(rendered)
     sys.stdout.write(rendered)

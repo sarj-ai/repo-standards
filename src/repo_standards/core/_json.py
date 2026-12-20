@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import json
 
 from pydantic import ConfigDict, TypeAdapter  # ruff: ignore[banned-api] -- validates the shared generic JSON boundary, not a domain object.

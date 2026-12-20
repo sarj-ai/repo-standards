@@ -433,7 +433,7 @@ def test_squashes_to_one_commit_preserving_tree_and_native_hooks(tmp_path: Path)
     assert result.original_head == before
     assert result.head == _git(tmp_path, "rev-parse", "HEAD")
     assert result.head != before
-    assert _git(tmp_path, "rev-parse", "HEAD^{tree}") == tree  # ruff: ignore[missing-f-string-syntax] - literal Git tree syntax
+    assert _git(tmp_path, "rev-parse", "HEAD^{tree}") == tree  # ruff: ignore[possibly-missing-f-string-prefix] - literal Git tree syntax
     assert _git(tmp_path, "rev-parse", "HEAD^") == base
     assert _git(tmp_path, "rev-list", "--count", "main..HEAD") == "1"
     assert (tmp_path / ".git/ran-hooks").read_text().splitlines() == ["pre-commit", "commit-msg"]
@@ -462,7 +462,7 @@ def test_target_advanced_uses_common_ancestor_without_deleting_target_work(tmp_p
     _prepare(tmp_path)
 
     assert _git(tmp_path, "rev-parse", "HEAD^") == base
-    assert _git(tmp_path, "rev-parse", "HEAD^{tree}") == tree  # ruff: ignore[missing-f-string-syntax] - literal Git tree syntax
+    assert _git(tmp_path, "rev-parse", "HEAD^{tree}") == tree  # ruff: ignore[possibly-missing-f-string-prefix] - literal Git tree syntax
     assert _git(tmp_path, "rev-parse", "main") == target
     assert _git(tmp_path, "diff", "--name-only", "main...HEAD").splitlines() == [
         "first.txt",
@@ -660,7 +660,7 @@ def test_single_merge_commit_is_reparented_to_one_ordinary_commit(tmp_path: Path
         _git(tmp_path, "rev-parse", "HEAD"),
         target,
     ]
-    assert _git(tmp_path, "rev-parse", "HEAD^{tree}") == tree  # ruff: ignore[missing-f-string-syntax] - literal Git tree syntax
+    assert _git(tmp_path, "rev-parse", "HEAD^{tree}") == tree  # ruff: ignore[possibly-missing-f-string-prefix] - literal Git tree syntax
 
 
 def test_invalid_hook_header_blocks_publication(tmp_path: Path) -> None:

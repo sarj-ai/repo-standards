@@ -216,7 +216,7 @@ class PullRequestCommits:
         )
 
 
-def analyze_pull_request_commits(  # ruff: ignore[too-many-arguments] - evidence stays explicit
+def analyze_pull_request_commits(  # ruff: ignore[too-many-parameters] - evidence stays explicit
     root: Path,
     *,
     base: str,
@@ -433,7 +433,7 @@ def _numbering_issue(commits: tuple[PullRequestCommit, ...]) -> NumberingIssue |
     return issue
 
 
-def matching_transition_exemption(  # ruff: ignore[too-many-arguments] - identity proof is conjunctive
+def matching_transition_exemption(  # ruff: ignore[too-many-parameters] - identity proof is conjunctive
     root: Path,
     *,
     base_object_id: GitObjectId,
