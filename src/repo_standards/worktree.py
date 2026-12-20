@@ -43,8 +43,7 @@ class Row:
 
 
 def _git(directory: Path, *arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    executable = shutil.which("git")
-    if executable is None:
+    if (executable := shutil.which("git")) is None:
         message = "Git is required to manage worktrees."
         raise ValueError(message)
     environment = os.environ.copy()  # ruff: ignore[banned-api] - preserve native Git configuration and identity.
@@ -98,28 +97,53 @@ def create(checkout: Path, branch: str) -> Path:
         message = "Create the worktree from a non-bare primary clone or its linked worktree."
         raise ValueError(message)
     primary = common.parent
-    fetch = _git(primary, "fetch", "origin")
-    sys.stderr.write(fetch.stdout + fetch.stderr)
     target = expected_path(primary, branch)
     if target.exists():
         message = f"Worktree path already exists: {target}"
         raise ValueError(message)
-    if _has_ref(primary, f"refs/heads/{branch}") or _has_ref(
-        primary, f"refs/remotes/origin/{branch}"
-    ):
+    if _remote_branch_exists(primary, branch):
+        _fetch_single_ref(primary, branch)
+        arguments = ("--", str(target), branch)
+    elif _has_ref(primary, f"refs/heads/{branch}"):
         arguments = ("--", str(target), branch)
     else:
         if BRANCH.fullmatch(branch) is None:
             message = f"Invalid branch {branch!r}. {_NAMING}"
             raise ValueError(message)
-        default = _git(
-            primary, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
-        ).stdout.strip()
+        default_result = _git(
+            primary, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", check=False
+        )
+        if default_result.returncode == 0 and default_result.stdout.strip().startswith("origin/"):
+            default = default_result.stdout.strip()
+            _fetch_single_ref(primary, default.removeprefix("origin/"))
+        else:
+            fetch = _git(primary, "fetch", "origin")
+            sys.stderr.write(fetch.stdout + fetch.stderr)
+            default = _git(
+                primary, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
+            ).stdout.strip()
         arguments = ("--no-track", "-b", branch, str(target), default)
     target.parent.mkdir(parents=True, exist_ok=True)
     added = _git(primary, "worktree", "add", *arguments)
     sys.stderr.write(added.stdout + added.stderr)
     return target
+
+
+def _remote_branch_exists(primary: Path, branch: str) -> bool:
+    return bool(
+        _git(primary, "ls-remote", "--heads", "origin", "--", f"refs/heads/{branch}").stdout.strip()
+    )
+
+
+def _fetch_single_ref(primary: Path, branch: str) -> None:
+    fetch = _git(
+        primary,
+        "fetch",
+        "--no-tags",
+        "origin",
+        f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+    )
+    sys.stderr.write(fetch.stdout + fetch.stderr)
 
 
 def guard(worktree: Path) -> int:
