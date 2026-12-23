@@ -158,6 +158,9 @@ def complete_repository_analysis(
     repository_diagnostics = policy.evaluate_repository(
         snapshot, enabled_rule_ids=frozenset(item.rule_id for item in enabled_rules)
     )
+    excepted = {item.rule_id for item in snapshot.manifest.exceptions}
+    if rejected := sorted(excepted & policy.exception_free_rule_ids):
+        ConfigurationError.fail(f"exceptions are not accepted for {', '.join(rejected)}")
     report = analyze(
         snapshot.manifest,
         policy,

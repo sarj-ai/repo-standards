@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 import json
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ from repo_standards.core.models import (
     MAX_REPOSITORY_INPUT_BYTES,
     ExceptionUse,
     FindingsReport,
+    IncompleteReport,
     Mode,
 )
 from repo_standards.core.outcome import JSONValue
@@ -118,21 +120,68 @@ def test_default_baseline_and_ratchet_preserve_error_only_behavior(tmp_path: Pat
     assert '"include_warnings":false' in checked.stdout
 
 
-def test_script_test_and_verifier_bans_are_always_active_and_never_baselined(
+def test_script_test_ban_is_always_active_and_never_baselined(
     tmp_path: Path,
 ) -> None:
     root = _repository(tmp_path, warning=False)
     test = root / "python/scripts/tests/test_release.py"
     test.parent.mkdir(parents=True)
     test.write_text("def test_legacy():\n    run_release_fixture()\n", encoding="utf-8")
-    (root / "verify-release.sh").write_text("exit 0\n", encoding="utf-8")
     _commit(root)
     payload = parse_json_object(_baseline(root, include_warnings=False).encode())
     assert payload["fingerprints"] == []
     checked = _check(root)
     assert checked.exit_code == 1, checked.stdout
     assert "repository/artifacts/script-test-directories" in checked.stdout
-    assert "repository/artifacts/bespoke-iac-verifiers" in checked.stdout
+
+
+def test_verifier_ban_is_always_active_and_baselines_only_recorded_findings(
+    tmp_path: Path,
+) -> None:
+    root = _repository(tmp_path, warning=False)
+    (root / "verify-release.sh").write_text("exit 0\n", encoding="utf-8")
+    _commit(root)
+    payload = parse_json_object(_baseline(root, include_warnings=False).encode())
+    fingerprints = payload["fingerprints"]
+    assert isinstance(fingerprints, list)
+    assert len(fingerprints) == 1
+    recorded = _check(root)
+    assert recorded.exit_code == 0, recorded.stdout
+    assert '"known":1' in recorded.stdout
+    (root / "verify-rollout.sh").write_text("exit 0\n", encoding="utf-8")
+    _commit(root)
+    added = _check(root)
+    assert added.exit_code == 1, added.stdout
+    assert '"new":1' in added.stdout
+
+
+def test_verifier_ban_accepts_no_exception(tmp_path: Path) -> None:
+    root = _repository(tmp_path, warning=False)
+    (root / "verify-release.sh").write_text("exit 0\n", encoding="utf-8")
+    _commit(root)
+    report = analyze_repository(RepositoryAnalysisRequest(root=root))
+    assert isinstance(report, FindingsReport)
+    (finding,) = report.diagnostics
+    with (root / ".repo-standards/repository.toml").open("a", encoding="utf-8") as manifest:
+        manifest.write(
+            "\n[[exceptions]]\n"
+            f'rule_id = "{finding.rule_id}"\n'
+            f'component_id = "{finding.component_id}"\n'
+            f'manifest_anchor = "{finding.manifest_anchor}"\n'
+            f'fingerprint = "{finding.fingerprint}"\n'
+            'owner = "example-owner"\n'
+            'issue = "EXAMPLE-1"\n'
+            'reason = "Legacy release verifier."\n'
+            'created_on = "2026-12-01"\n'
+            'expires_on = "2026-12-31"\n'
+        )
+    _commit(root)
+    rejected = analyze_repository(RepositoryAnalysisRequest(root=root, as_of=date(2026, 12, 23)))
+    assert isinstance(rejected, IncompleteReport)
+    (issue,) = rejected.execution_issues
+    assert issue.message == (
+        "exceptions are not accepted for repository/artifacts/bespoke-iac-verifiers"
+    )
 
 
 def test_opted_in_ratchet_blocks_a_new_warning_from_a_zero_baseline(tmp_path: Path) -> None:

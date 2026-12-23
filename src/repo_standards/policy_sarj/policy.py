@@ -934,7 +934,7 @@ RULES = (
     ),
     Rule(
         rule_id=_BESPOKE_VERIFIERS_RULE_ID,
-        version=8,
+        version=9,
         default_severity="error",
         title="Do not commit bespoke verifier scripts",
         description=(
@@ -942,8 +942,8 @@ RULES = (
             "basenames beginning with verify require objective source, test, script, bin, or "
             "component ownership, including at the repository root. Operational placement "
             "remains prohibited except for conventional source inside an objectively owned "
-            "tool or harness. The rule is always active, cannot be baselined and accepts no "
-            "exception."
+            "tool or harness. The rule is always active and accepts no exception. A reviewed "
+            "baseline may record existing findings; new ones still fail."
         ),
         why=(
             "Repository-specific verifier entrypoints create parallel validation paths that "
@@ -1547,7 +1547,7 @@ RULE_GOVERNANCE = tuple(
 POLICY_SPEC = PolicySpec(
     schema_version=2,
     policy_id=PolicyId("sarj"),
-    policy_version=59,
+    policy_version=60,
     profile_id=PROFILE_ID,
     title="Sarj repository standard",
     component_kinds=tuple(kind.value for kind in ComponentKind),
@@ -1925,7 +1925,6 @@ def _verifier_or_script_test_diagnostics(  # ruff: ignore[too-many-parameters] -
                         "Run focused checks for the retained contracts and rerun repo-standards.",
                     ),
                 ),
-                baselineable=False,
             )
         ]
     if is_operational_script_test:
@@ -2427,6 +2426,7 @@ class SarjPolicy:
         _SCRIPT_TEST_DIRECTORIES_RULE_ID,
         _TERRAFORM_TEST_FILES_RULE_ID,
     )
+    exception_free_rule_ids: ClassVar[frozenset[RuleId]] = frozenset({_BESPOKE_VERIFIERS_RULE_ID})
 
     @staticmethod
     def spec() -> PolicySpec:
