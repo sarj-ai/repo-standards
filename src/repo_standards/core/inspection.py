@@ -53,6 +53,7 @@ from .models import (
 )
 from .outcome import ConfigValue, JSONValue, ParsedValue
 from .parser import parse_baseline_bytes, parse_manifest_bytes
+from .terraform_tests import validate_terraform_test_roots
 
 
 if TYPE_CHECKING:
@@ -289,6 +290,7 @@ def load_repository_snapshot(
         _validate_documentation_entrypoints(manifest, by_path)
         validate_javascript_artifacts(manifest.javascript_artifacts, frozenset(by_path))
         validate_image_artifacts(manifest.image_artifacts, frozenset(by_path))
+        validate_terraform_test_roots(manifest.terraform_test_roots, frozenset(by_path))
         inspection = _inspection_from_blobs(resolved, identity, blobs)
         if inspection.completion != "complete":
             ConfigurationError.fail("repository inspection is incomplete")
@@ -334,6 +336,9 @@ def load_calibration_snapshot(
         manifest.javascript_artifacts, frozenset(blob.path for blob in blobs)
     )
     validate_image_artifacts(manifest.image_artifacts, frozenset(blob.path for blob in blobs))
+    validate_terraform_test_roots(
+        manifest.terraform_test_roots, frozenset(blob.path for blob in blobs)
+    )
     inspection = _inspection_from_blobs(resolved, identity, blobs)
     if inspection.completion != "complete":
         ConfigurationError.fail("repository inspection is incomplete")

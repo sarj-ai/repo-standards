@@ -24,6 +24,7 @@ from repo_standards.core.models import (
     RuleDefinition,
     RuleId,
     ScriptReferenceEvidence,
+    TerraformTestRoot,
     TrackedFileEvidence,
     TrackedText,
     WorkspaceEvidence,
@@ -1708,6 +1709,25 @@ def test_terraform_test_files_accept_no_exception() -> None:
     )
     with pytest.raises(ConfigurationError, match="not accepted"):
         apply_exceptions((finding,), manifest, date(2026, 12, 3))
+
+
+def test_declared_terraform_test_roots_allow_only_their_own_tests() -> None:
+    snapshot = _snapshot(
+        "iac/tests/routing.tftest.hcl",
+        "iac/modules/sql/tests/HARDENING.TFTEST.JSON",
+        "iac-benchmark/tests/runner.tftest.hcl",
+        "routing.tftest.hcl",
+    )
+    manifest = replace(
+        snapshot.manifest,
+        terraform_test_roots=(TerraformTestRoot("iac", "Only coverage of IAM invariants."),),
+    )
+    findings = SarjPolicy.evaluate_repository(replace(snapshot, manifest=manifest))
+    assert [
+        item.path
+        for item in findings
+        if item.rule_id == RuleId("repository/artifacts/terraform-test-files")
+    ] == ["iac-benchmark/tests/runner.tftest.hcl", "routing.tftest.hcl"]
 
 
 @pytest.mark.parametrize(
