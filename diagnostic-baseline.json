@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "provenance": {
-    "bundleVersion": "9.748.0",
-    "consumerBaseSha": "20b0d4dcdd3230bda3de1e99b25bf702c5e1b79d",
-    "catalogDigest": "06ca7a7c5428f08d971418c08fe27d3d830f62e90d4e5afc46eb00806093eb28"
+    "bundleVersion": "9.807.0",
+    "consumerBaseSha": "8b5aa065358db9d99b0a926b0abe1bba346e5261",
+    "catalogDigest": "2062003f70652bbdfb4de0dbcd067416d496e69193d7c6ad53d936ed1780e411"
   },
   "diagnostics": [
     {
@@ -581,6 +581,13 @@
       "count": 1
     },
     {
+      "fingerprint": "78c5cfa3293d58a24178d45be54baf71aa44302ef308672e172615966f9b3abd",
+      "source": "sarj-python-lint",
+      "ruleId": "no-app-import-per-test-case",
+      "path": "tests/test_review_policy_action_contract.py",
+      "count": 1
+    },
+    {
       "fingerprint": "8bd0234ba51774a5f44c2647e9f41013e4a5c6d926a68e7e25cedd41894e837b",
       "source": "sarj-python-lint",
       "ruleId": "no-check-then-subscript",
@@ -718,6 +725,41 @@
       "source": "sarj-python-lint",
       "ruleId": "no-custom-control-flow-exception",
       "path": "src/repo_standards/verify_release_artifacts.py",
+      "count": 1
+    },
+    {
+      "fingerprint": "4edcaaa3cc63a1b140acacff6e9b98aca00e94b6d670eff0651cb0635fb60f47",
+      "source": "sarj-python-lint",
+      "ruleId": "no-duplicate-test-record-factory",
+      "path": "tests/core/test_image_artifacts.py",
+      "count": 1
+    },
+    {
+      "fingerprint": "0e991d225a414699859ecc0a28b42d2233db86b6ddf908c6c6d4265f82c436d4",
+      "source": "sarj-python-lint",
+      "ruleId": "no-duplicate-test-record-factory",
+      "path": "tests/core/test_javascript_artifacts.py",
+      "count": 1
+    },
+    {
+      "fingerprint": "6a7a1aea4db89bde926adcde46dfff318a30bb831db005dfdfbaa76ae424420a",
+      "source": "sarj-python-lint",
+      "ruleId": "no-duplicate-test-record-factory",
+      "path": "tests/policy_sarj/test_frontend.py",
+      "count": 1
+    },
+    {
+      "fingerprint": "29861f97e2785c15a22c7ffc2709e4bd6b0479f829dc1385f0328c65f6afe737",
+      "source": "sarj-python-lint",
+      "ruleId": "no-duplicate-test-record-factory",
+      "path": "tests/policy_sarj/test_local_residue.py",
+      "count": 1
+    },
+    {
+      "fingerprint": "a45c51b425cbe463f956156243b5455d43c49e9f8ef088aa9588c1969bb71acd",
+      "source": "sarj-python-lint",
+      "ruleId": "no-duplicate-test-record-factory",
+      "path": "tests/policy_sarj/test_repository_artifacts.py",
       "count": 1
     },
     {
@@ -2023,6 +2065,13 @@
       "count": 2
     },
     {
+      "fingerprint": "5fcb1a3bca6eaeb2d3c0c43aa33bb07f094c6cb484bb06f2663e67bb1a5e9bca",
+      "source": "sarj-python-lint",
+      "ruleId": "no-unused-suppression",
+      "path": "tests/test_test_selection.py",
+      "count": 2
+    },
+    {
       "fingerprint": "41e9f8dccce3894f01ac1dfd0b18aa5e82ca0ac3340cac3738e25af9e01a845d",
       "source": "sarj-python-lint",
       "ruleId": "numeric-literal-separators",
@@ -2392,6 +2441,20 @@
       "ruleId": "prefer-explicit-value-model-construction",
       "path": "src/repo_standards/repository/analysis.py",
       "count": 2
+    },
+    {
+      "fingerprint": "524c59031bff827ced2b19b141389e8f2783e89aba323011181aa3b55d9076a0",
+      "source": "sarj-python-lint",
+      "ruleId": "prefer-itertools-batched",
+      "path": "src/repo_standards/core/pull_request_commits.py",
+      "count": 1
+    },
+    {
+      "fingerprint": "e845b95ee73b2dc305b44073516bd1cdd747e391545096fa6b842b77a2f1d6f5",
+      "source": "sarj-python-lint",
+      "ruleId": "prefer-itertools-batched",
+      "path": "src/repo_standards/repository/comparison.py",
+      "count": 1
     },
     {
       "fingerprint": "194c037cc113dc52471499d843b840b07aae7d8a5fd3338aa80fe5d7e90f7227",

@@ -47,7 +47,7 @@ jobs:
       - name: Install the pinned native tool bootstrap
         env:
           UV_PYTHON_DOWNLOADS_JSON_URL: https://raw.githubusercontent.com/astral-sh/uv/4cfccfead462cb297673f397d565449fd187d2e2/crates/uv-python-managed/download-metadata.json
-        run: uv run --no-config --no-project --python 3.15.2 --with code-standards==9.748.0 python -m sarj_standards.libs.adoption.native_bootstrap
+        run: uv run --no-config --no-project --python 3.15.2 --with code-standards==9.807.0 python -m sarj_standards.libs.adoption.native_bootstrap
       - name: Install and attest applicable native tools
         env:
           GITHUB_TOKEN: ${{ github.server_url == 'https://github.com' && github.token || '' }}
