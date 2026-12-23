@@ -190,4 +190,9 @@ def scope_digest(manifest: Manifest) -> str:
             {"path": artifact.path, "kind": artifact.kind.value, "reason": artifact.reason}
             for artifact in sorted(manifest.image_artifacts, key=lambda item: item.path)
         ]
+    if manifest.terraform_test_roots:
+        payload["terraform_tests"] = [
+            {"path": root.path, "reason": root.reason}
+            for root in sorted(manifest.terraform_test_roots, key=lambda item: item.path)
+        ]
     return hashlib.sha256(canonical_json(payload).encode()).hexdigest()

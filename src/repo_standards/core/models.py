@@ -144,6 +144,12 @@ class ImageArtifact:
     reason: str
 
 
+@dataclass(frozen=True, slots=True)
+class TerraformTestRoot:
+    path: str
+    reason: str
+
+
 DEFAULT_MAXIMUM_ADDED_WORDS = 150
 
 
@@ -239,6 +245,7 @@ class Manifest:
     makefile_exceptions: tuple[MakefileException, ...] = ()
     javascript_artifacts: tuple[JavaScriptArtifact, ...] = ()
     image_artifacts: tuple[ImageArtifact, ...] = ()
+    terraform_test_roots: tuple[TerraformTestRoot, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

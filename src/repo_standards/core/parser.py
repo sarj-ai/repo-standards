@@ -43,6 +43,7 @@ from .models import (
     PullRequestReviewPolicyConfig,
     RepositoryId,
     RuleId,
+    TerraformTestRoot,
 )
 from .pull_request_body import MERGE_RISK_SECTION
 
@@ -662,6 +663,7 @@ def parse_manifest_bytes(content: bytes) -> Manifest:
         "makefiles",
         "javascript",
         "images",
+        "terraform_tests",
     }
     required = {"repository_id", "components"}
     _strict_keys(data, fields, required, "manifest")
@@ -697,6 +699,9 @@ def parse_manifest_bytes(content: bytes) -> Manifest:
         if "javascript" in data
         else (),
         image_artifacts=_image_artifacts(data["images"]) if "images" in data else (),
+        terraform_test_roots=_terraform_test_roots(data["terraform_tests"])
+        if "terraform_tests" in data
+        else (),
     )
 
 
@@ -729,6 +734,30 @@ def _image_artifact(value: ParsedValue, index: int) -> ImageArtifact:
     if not any(character.isprintable() and not character.isspace() for character in reason):
         ConfigurationError.fail(f"{context}.reason must contain text")
     return ImageArtifact(path=path, kind=kind, reason=reason)
+
+
+def _terraform_test_roots(value: ParsedValue) -> tuple[TerraformTestRoot, ...]:
+    data = _mapping(value, "terraform_tests")
+    _strict_keys(data, {"roots"}, set(), "terraform_tests")
+    records = _list(data.get("roots", []), "terraform_tests.roots")
+    if len(records) > _MAX_EXCEPTIONS:
+        ConfigurationError.fail(f"terraform_tests may contain at most {_MAX_EXCEPTIONS} roots")
+    roots = tuple(_terraform_test_root(item, index) for index, item in enumerate(records))
+    paths = tuple(item.path for item in roots)
+    if len(paths) != len(set(paths)):
+        ConfigurationError.fail("terraform_tests.roots contains duplicate paths")
+    return roots
+
+
+def _terraform_test_root(value: ParsedValue, index: int) -> TerraformTestRoot:
+    context = f"terraform_tests.roots[{index}]"
+    data = _mapping(value, context)
+    _strict_keys(data, (fields := {"path", "reason"}), fields, context)
+    path = _exact_artifact_path(_string(data, "path", context), f"{context}.path")
+    reason = _string(data, "reason", context)
+    if not any(character.isprintable() and not character.isspace() for character in reason):
+        ConfigurationError.fail(f"{context}.reason must contain text")
+    return TerraformTestRoot(path=path, reason=reason)
 
 
 def _javascript_artifacts(value: ParsedValue) -> tuple[JavaScriptArtifact, ...]:

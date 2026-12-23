@@ -34,6 +34,10 @@ from repo_standards.core.taxonomy import (
     DOCUMENTATION,
     taxonomy,
 )
+from repo_standards.core.terraform_tests import (
+    is_declared_terraform_test,
+    is_terraform_test_path,
+)
 
 from .documentation import (
     ADDED_MARKDOWN_RULE_ID,
@@ -151,7 +155,6 @@ _AGENT_CONTRACT_ROOTS = (
     (".codex", "skills"),
 )
 _RETIRED_IAC_VERIFIER_NAMES = frozenset({"verify-dev-apply-plan.jq"})
-_TERRAFORM_TEST_SUFFIXES = (".tftest.hcl", ".tftest.json")
 _ENV_SCHEMA_SUFFIXES = (
     ".schema",
     ".schema.json",
@@ -1048,23 +1051,27 @@ RULES = (
     ),
     Rule(
         rule_id=_TERRAFORM_TEST_FILES_RULE_ID,
-        version=3,
+        version=4,
         default_severity="error",
-        title="Do not commit native Terraform test files",
+        title="Declare the roots that keep native Terraform tests",
         description=(
             "Tracked paths ending in .tftest.hcl or .tftest.json are prohibited, "
-            "case-insensitively. The rule is always active, cannot be baselined and "
-            "accepts no exception."
+            "case-insensitively, unless the manifest declares a directory above them in "
+            "terraform_tests.roots with a reason. A declared root must still contain a "
+            "tracked test. The rule is always active, cannot be baselined and accepts no "
+            "fingerprint exception."
         ),
         why=(
             "A separate Terraform-native test harness duplicates setup and review conventions; "
             "one shared rendered-plan, provider, or runtime validation path keeps "
-            "infrastructure checks discoverable and consistent."
+            "infrastructure checks discoverable and consistent. A repository whose native "
+            "tests are its only coverage of an invariant should keep them deliberately."
         ),
         fix=(
-            "Delete the file and its terraform test invocations. Express a needed invariant "
-            "structurally (types, references, for_each keys) or in the shared rendered-plan, "
-            "provider or runtime checks."
+            "Express the invariant structurally (types, references, for_each keys) or in the "
+            "shared rendered-plan, provider or runtime checks, then delete the file and its "
+            "terraform test invocations. If the tests run in CI and nothing else covers the "
+            "invariant, declare their Terraform root in terraform_tests.roots instead."
         ),
         taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
         examples=(
@@ -1586,21 +1593,26 @@ def _terraform_test_file_diagnostics(
     snapshot: RepositorySnapshot, *, rule: Rule
 ) -> tuple[Diagnostic, ...]:
     components = ComponentIndex(snapshot.manifest.components)
+    roots = snapshot.manifest.terraform_test_roots
     return tuple(
         _repository_diagnostic(
             rule_id=rule.rule_id,
             component=components.nearest(tracked.path),
             subject_kind="tracked-terraform-test-file",
             observed=tracked.path,
-            expected="no tracked .tftest.hcl or .tftest.json filename",
-            message="tracked native Terraform test file is prohibited by repository policy",
+            expected="no Terraform test file outside a declared terraform_tests root",
+            message="tracked native Terraform test file is outside every declared test root",
             path=tracked.path,
             remediation=Remediation(
-                summary="Delete the native Terraform test file and its invocations.",
+                summary="Move the invariant to a shared check, or declare the Terraform root.",
                 steps=(
                     (
                         "Express a needed invariant structurally or in the shared "
-                        "rendered-plan, provider or runtime checks."
+                        "rendered-plan, provider or runtime checks, then delete the file."
+                    ),
+                    (
+                        "If the tests run in CI and are the only coverage, declare their "
+                        "root and reason in terraform_tests.roots."
                     ),
                 ),
                 validation=("Rerun repo-standards.",),
@@ -1608,7 +1620,8 @@ def _terraform_test_file_diagnostics(
             baselineable=False,
         )
         for tracked in snapshot.inspection.tracked_files
-        if tracked.path.casefold().endswith(_TERRAFORM_TEST_SUFFIXES)
+        if is_terraform_test_path(tracked.path)
+        and not is_declared_terraform_test(tracked.path, roots)
     )
 
 

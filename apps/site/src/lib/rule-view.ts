@@ -38,7 +38,7 @@ const DESCRIPTIONS = {
     "Generate config examples from schemas.",
   "repository/artifacts/terraform-examples": "Document inputs in variables.tf.",
   "repository/artifacts/terraform-test-files":
-    "Replace .tftest files; preserve coverage.",
+    "Declare the roots that keep .tftest files.",
   "repository/artifacts/undeclared-images":
     "Declare each tracked image’s purpose.",
   "repository/artifacts/unmanaged-lint-baselines":
