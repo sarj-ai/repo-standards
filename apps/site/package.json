@@ -27,7 +27,7 @@
     "@astrojs/check": "0.9.12",
     "@astrojs/sitemap": "3.7.7",
     "@eslint/js": "10.0.1",
-    "@sarj/eslint-plugin": "19.170.0",
+    "@sarj/eslint-plugin": "19.208.0",
     "@types/node": "26.6.12",
     "@typescript/native": "npm:typescript@7.0.2",
     "eslint": "10.16.0",
@@ -42,9 +42,9 @@
     "oxlint-plugin-react-doctor": "0.9.23",
     "parse5": "8.1.1",
     "syncpack": "15.5.0",
-    "tsrs": "7.1.0-beta.tsrs3",
+    "tsrs": "7.1.0",
     "stylelint": "18.2.0",
-    "oxlint-tsgolint": "7.0.2009"
+    "oxlint-tsgolint": "7.1.2000"
   },
   "engines": {
     "node": ">=24.12.0"
