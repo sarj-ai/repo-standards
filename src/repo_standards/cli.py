@@ -285,7 +285,7 @@ class _ReviewPolicyCheckInput(BaseModel):
 
     name: str = Field(min_length=1, max_length=256)
     conclusion: CheckConclusion
-    head_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    head_sha: GitObjectId = Field(pattern=r"^[0-9a-f]{40}$")
 
 
 class _ReviewPolicyReviewInput(BaseModel):
@@ -293,7 +293,7 @@ class _ReviewPolicyReviewInput(BaseModel):
 
     reviewer: str = Field(min_length=1, max_length=256)
     state: ReviewState
-    commit_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
+    commit_sha: GitObjectId | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
     reviewer_is_bot: bool = False
 
 
@@ -306,8 +306,8 @@ class _ReviewPolicyEvidenceInput(BaseModel):
 
     schema_version: Literal[1]
     pr_number: int | None = Field(default=None, gt=0)
-    evaluated_head_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
-    current_head_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    evaluated_head_sha: GitObjectId = Field(pattern=r"^[0-9a-f]{40}$")
+    current_head_sha: GitObjectId = Field(pattern=r"^[0-9a-f]{40}$")
     base_ref: str = Field(min_length=1, max_length=1_024)
     head_ref: str = Field(min_length=1, max_length=1_024)
     base_repository_id: BaseRepositoryId = Field(gt=0)
@@ -993,7 +993,7 @@ def pull_request_review_policy_command(  # ruff: ignore[too-many-parameters,too-
             HumanReviewEvidence(
                 reviewer=item.reviewer,
                 state=item.state,
-                commit_sha=GitObjectId(item.commit_sha) if item.commit_sha is not None else None,
+                commit_sha=item.commit_sha,
                 allowlisted_bot=item.reviewer_is_bot,
             )
             for item in provider.latest_human_reviews
@@ -1001,8 +1001,8 @@ def pull_request_review_policy_command(  # ruff: ignore[too-many-parameters,too-
         result = evaluate_review_policy(
             ReviewPolicyEvidence(
                 changed_paths=changed_paths,
-                evaluated_head_sha=GitObjectId(provider.evaluated_head_sha),
-                current_head_sha=GitObjectId(provider.current_head_sha),
+                evaluated_head_sha=provider.evaluated_head_sha,
+                current_head_sha=provider.current_head_sha,
                 required_checks=tuple(
                     RequiredCheckEvidence(item.name, item.conclusion)
                     for item in provider.required_checks
@@ -1178,7 +1178,7 @@ def _matching_review_policy_transition(
     return matching_transition_exemption(
         root,
         base_object_id=base,
-        head_object_id=GitObjectId(provider.evaluated_head_sha),
+        head_object_id=provider.evaluated_head_sha,
         repository_id=RepositoryId(str(provider.head_repository_id)),
         base_ref=provider.base_ref,
         head_ref=provider.head_ref,

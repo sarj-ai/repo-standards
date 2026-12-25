@@ -1,8 +1,11 @@
 {
-  "fingerprints": [],
+  "fingerprints": [
+    "a0cc27ff3a7343ad188971bcf5d7bff3e14cd1fc57c499ee41ebcee4f6422245",
+    "f8f552c11b1ff84bf533738a711e3b5169c08bac479c5bbc73bdcfaf4149934b"
+  ],
   "include_warnings": true,
   "policy": "sarj",
-  "policy_version": 58,
+  "policy_version": 60,
   "repository_id": "repo-standards",
   "schema_version": 2,
   "scope_digest": "dd22e9dd7e77441bb18e266bf19e9b8954a303fda3c685076fce068f7d22be79"

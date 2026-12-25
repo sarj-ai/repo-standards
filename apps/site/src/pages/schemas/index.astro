@@ -1,30 +1,51 @@
 ---
-import { siteHref } from '../../lib/site';
-import ReferencePage from '../../components/reference-page.astro';
-import { catalog } from '../../lib/catalog';
-import { Code } from '@astrojs/starlight/components';
+import { Code } from "@astrojs/starlight/components";
+
+import ReferencePage from "../../components/reference-page.astro";
+import { catalog } from "../../lib/catalog";
+import { siteHref } from "../../lib/site";
 
 const descriptions: Readonly<Record<string, string>> = {
-  baseline: 'Record reviewed findings for future ratchet comparisons.',
-  report: 'Validate repository findings, completion state, and provenance.',
-  catalog: 'Discover the public rules, commands, and machine contracts.',
+  baseline: "Record reviewed findings for future ratchet comparisons.",
+  report: "Validate repository findings, completion state, and provenance.",
+  catalog: "Discover the public rules, commands, and machine contracts.",
 };
 ---
 
-<ReferencePage title="Schemas" description={`${catalog.schemas.length} machine contracts.`}>
+<ReferencePage
+  title="Schemas"
+  description={`${catalog.schemas.length} machine contracts.`}
+>
   <header class="section-heading">
     <p class="eyebrow">Machine-readable reference</p>
     <h1>Schemas</h1>
-    <p class="lede">Validate reports, baselines, and the public catalog with JSON Schema.</p>
-    <p><a href={siteHref('/api/catalog.json')}>Open catalog JSON</a> · <a href={siteHref('/api/catalog.schema.json')}>Catalog schema</a></p>
+    <p class="lede">
+      Validate reports, baselines, and the public catalog with JSON Schema.
+    </p>
+    <p>
+      <a href={siteHref("/api/catalog.json")}>Open catalog JSON</a> ·{" "}
+      <a href={siteHref("/api/catalog.schema.json")}>Catalog schema</a>
+    </p>
   </header>
   <div class="schema-list">
     {catalog.schemas.map((schema) => (
       <article>
         <h2>{schema.title}</h2>
         <p>{descriptions[schema["schema_id"]]}</p>
-        <Code code={`repo-standards schema ${schema["cli_selector"]}`} lang="bash" frame="none" wrap />
-        <a href={siteHref(`/api/schemas/${encodeURIComponent(schema["schema_id"])}.schema.json`)}>Open {schema["schema_id"]} JSON Schema <span aria-hidden="true">↗</span></a>
+        <Code
+          code={`repo-standards schema ${schema["cli_selector"]}`}
+          lang="bash"
+          frame="none"
+          wrap
+        />
+        <a
+          href={siteHref(
+            `/api/schemas/${encodeURIComponent(schema["schema_id"])}.schema.json`,
+          )}
+        >
+          Open {schema["schema_id"]} JSON Schema{" "}
+          <span aria-hidden="true">↗</span>
+        </a>
       </article>
     ))}
   </div>

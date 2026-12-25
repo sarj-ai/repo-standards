@@ -1,7 +1,7 @@
 ---
-import SharedReferencePage from '@sarj/design/ReferencePage.astro';
+import SharedReferencePage from "@sarj/design/ReferencePage.astro";
 
-import { referenceSidebar } from '../lib/catalog';
+import { referenceSidebar } from "../lib/catalog";
 
 interface Props {
   title: string;
@@ -10,12 +10,7 @@ interface Props {
   hasSidebar?: boolean;
 }
 
-const {
-  title,
-  description,
-  noindex = false,
-  hasSidebar = true,
-} = Astro.props;
+const { title, description, noindex = false, hasSidebar = true } = Astro.props;
 ---
 
 <SharedReferencePage
