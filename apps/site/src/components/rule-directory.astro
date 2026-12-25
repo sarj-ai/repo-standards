@@ -44,7 +44,7 @@ const orderedRows = rows.toSorted((left, right) =>
       <div class="directory-field directory-search">
         <label class="engineering-visually-hidden" for="rule-query">
           Search rules
-        </label>
+        </label>{" "}
         <input
           id="rule-query"
           type="search"
@@ -58,7 +58,7 @@ const orderedRows = rows.toSorted((left, right) =>
       <div class="directory-field">
         <label class="engineering-visually-hidden" for="rule-topic">
           Topic
-        </label>
+        </label>{" "}
         <select id="rule-topic" name="topic">
           <option value="">All topics</option>
           {topics.map(([id, label]) => (
@@ -69,7 +69,7 @@ const orderedRows = rows.toSorted((left, right) =>
       <div class="directory-field">
         <label class="engineering-visually-hidden" for="rule-severity">
           Severity
-        </label>
+        </label>{" "}
         <select id="rule-severity" name="severity">
           <option value="">All severities</option>
           <option value="error">Error</option>
@@ -79,7 +79,7 @@ const orderedRows = rows.toSorted((left, right) =>
       <div class="directory-field">
         <label class="engineering-visually-hidden" for="rule-sort">
           Sort by
-        </label>
+        </label>{" "}
         <select id="rule-sort" name="sort" data-rule-sort>
           <option value="name">Name</option>
           <option value="newest">Newest</option>
