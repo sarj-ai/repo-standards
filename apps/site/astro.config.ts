@@ -15,7 +15,7 @@ export default defineConfig({
   output: "static",
   build: { inlineStylesheets: "never" },
   trailingSlash: "always",
-  compressHTML: true,
+  compressHTML: "jsx",
   markdown: { syntaxHighlight: "prism" },
   security: {
     csp: {
