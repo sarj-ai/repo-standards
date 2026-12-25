@@ -25,15 +25,17 @@ _SCRIPT_DIRS = frozenset({"scripts", "bin", "tools", "hack"})
 _SCRIPT_SUFFIXES = frozenset({".py", ".sh", ".bash", ".ts", ".mts", ".js", ".mjs", ".sql"})
 _SCRIPT_PATH = re.compile("|".join(map(re.escape, sorted(_SCRIPT_SUFFIXES))), re.IGNORECASE)
 _JS_SUFFIXES = (".ts", ".mts", ".js", ".mjs")
-_FIXTURE_DIRS = {
-    "fixture",
-    "fixtures",
-    "testdata",
-    "__fixtures__",
-    "__snapshots__",
-    "golden",
-    "goldens",
-}
+_FIXTURE_DIRS = frozenset(
+    {
+        "fixture",
+        "fixtures",
+        "testdata",
+        "__fixtures__",
+        "__snapshots__",
+        "golden",
+        "goldens",
+    }
+)
 _INVENTORIES = frozenset(
     {
         "knip.json",

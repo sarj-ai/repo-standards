@@ -1,10 +1,10 @@
 ---
-import { Code } from '@astrojs/starlight/components';
+import { Code } from "@astrojs/starlight/components";
 
-import ReferencePage from '../../components/reference-page.astro';
-import { siteHref } from '../../lib/site';
+import ReferencePage from "../../components/reference-page.astro";
+import { siteHref } from "../../lib/site";
 
-const commitGrammar = '[(i/N) ][TICKET] type(scope)!: description';
+const commitGrammar = "[(i/N) ][TICKET] type(scope)!: description";
 const mergeRiskExample = `## Merge Risk
 
 **Merge risk: medium**
@@ -41,13 +41,21 @@ steps:
   - uses: sarj-ai/repo-standards/pull-request-commits@9ec36427f34bab43589129d85d571dd476061c8e # v6.22.3`;
 ---
 
-<ReferencePage title="Git policies" description="Prepare commit headers, concise PR descriptions, and reviewable history with local feedback and authoritative CI.">
+<ReferencePage
+  title="Git policies"
+  description="Prepare commit headers, concise PR descriptions, and reviewable history with local feedback and authoritative CI."
+>
   <article class="guide-page git-policies">
     <header class="section-heading">
       <p class="eyebrow">Before review</p>
       <h1>Git policies</h1>
-      <p class="lede">Write a clear header, preview the description, and keep history reviewable.</p>
-      <p class="muted">They are commands and hooks, so they do not appear in the rule count.</p>
+      <p class="lede">
+        Write a clear header, preview the description, and keep history
+        reviewable.
+      </p>
+      <p class="muted">
+        They are commands and hooks, so they do not appear in the rule count.
+      </p>
     </header>
 
     <nav class="command-index" aria-label="On this page">
@@ -59,102 +67,338 @@ steps:
     </nav>
 
     <dl class="policy-snapshot">
-      <div><dt>Unnumbered commits</dt><dd>5 <span>default maximum</span></dd></div>
-      <div><dt>Descriptive subject</dt><dd>72 <span>characters · advisory</span></dd></div>
-      <div><dt>PR prose</dt><dd>500 <span>characters · default</span></dd></div>
-      <div><dt>Entire PR body</dt><dd>2,000 <span>characters · default</span></dd></div>
+      <div>
+        <dt>Unnumbered commits</dt>
+        <dd>
+          5 <span>default maximum</span>
+        </dd>
+      </div>
+      <div>
+        <dt>Descriptive subject</dt>
+        <dd>
+          72 <span>characters · advisory</span>
+        </dd>
+      </div>
+      <div>
+        <dt>PR prose</dt>
+        <dd>
+          500 <span>characters · default</span>
+        </dd>
+      </div>
+      <div>
+        <dt>Entire PR body</dt>
+        <dd>
+          2,000 <span>characters · default</span>
+        </dd>
+      </div>
     </dl>
 
     <section aria-labelledby="managed-commit-headers">
       <h2 id="managed-commit-headers">Write a commit header</h2>
-      <Code code="docs(site): clarify rule activation" lang="text" frame="none" wrap />
-      <p>Grammar: <code>{commitGrammar}</code>. The series marker, ticket, scope, and <code>!</code> are optional. The type and description are required.</p>
-      <Code code="repo-standards commit-message .git/COMMIT_EDITMSG --fix-safe" lang="bash" frame="terminal" wrap />
-      <p>Safe fixing normalizes only unambiguous type casing and structural spacing. Bodies and trailers stay untouched.</p>
+      <Code
+        code="docs(site): clarify rule activation"
+        lang="text"
+        frame="none"
+        wrap
+      />
+      <p>
+        Grammar: <code>{commitGrammar}</code>. The series marker, ticket, scope,
+        and <code>!</code> are optional. The type and description are required.
+      </p>
+      <Code
+        code="repo-standards commit-message .git/COMMIT_EDITMSG --fix-safe"
+        lang="bash"
+        frame="terminal"
+        wrap
+      />
+      <p>
+        Safe fixing normalizes only unambiguous type casing and structural
+        spacing. Bodies and trailers stay untouched.
+      </p>
       <details class="disclosure">
         <summary>Types, length advice, and temporary messages</summary>
-        <p>Types: <code>build</code>, <code>chore</code>, <code>ci</code>, <code>docs</code>, <code>feat</code>, <code>fix</code>, <code>perf</code>, <code>refactor</code>, <code>revert</code>, <code>style</code>, <code>test</code>.</p>
-        <p>The shipped hook includes subject-length advice; standalone calls opt in with <code>--advise</code>. The 72-character target counts the descriptive subject after recognized series, ticket, type, and scope prefixes. Trailing <code>(#123)</code> and <code>(GH-123)</code> references do not count. Advice preserves syntax results and message bytes; keep essential identifiers.</p>
-        <p>Local hooks accept <code>fixup!</code>, <code>squash!</code>, and <code>amend!</code> for autosquash. Exact PR CI rejects them if they remain in review history. Real merge messages require Git's <code>MERGE_HEAD</code> as evidence.</p>
+        <p>
+          Types: <code>build</code>, <code>chore</code>, <code>ci</code>,{" "}
+          <code>docs</code>, <code>feat</code>, <code>fix</code>,{" "}
+          <code>perf</code>, <code>refactor</code>, <code>revert</code>,{" "}
+          <code>style</code>, <code>test</code>.
+        </p>
+        <p>
+          The shipped hook includes subject-length advice; standalone calls opt
+          in with <code>--advise</code>. The 72-character target counts the
+          descriptive subject after recognized series, ticket, type, and scope
+          prefixes. Trailing <code>(#123)</code> and <code>(GH-123)</code>{" "}
+          references do not count. Advice preserves syntax results and message
+          bytes; keep essential identifiers.
+        </p>
+        <p>
+          Local hooks accept <code>fixup!</code>, <code>squash!</code>, and{" "}
+          <code>amend!</code> for autosquash. Exact PR CI rejects them if they
+          remain in review history. Real merge messages require Git's{" "}
+          <code>MERGE_HEAD</code> as evidence.
+        </p>
       </details>
-      <p><a href={siteHref('/cli/#commit-message')}>Commit-message options</a></p>
+      <p>
+        <a href={siteHref("/cli/#commit-message")}>Commit-message options</a>
+      </p>
     </section>
 
     <section aria-labelledby="compact-pr-descriptions">
       <h2 id="compact-pr-descriptions">Preview the PR description</h2>
-      <p>Keep the outcome, validation, and material caveats. Link detailed evidence.</p>
-      <Code code={'repo-standards pull-request text PR_BODY.txt --title "docs: clarify setup"'} lang="bash" frame="terminal" wrap />
-      <p>Preview uses default budgets: 500 rendered prose characters and 2,000 total characters. The configured Review Policy check is authoritative.</p>
+      <p>
+        Keep the outcome, validation, and material caveats. Link detailed
+        evidence.
+      </p>
+      <Code
+        code={
+          'repo-standards pull-request text PR_BODY.txt --title "docs: clarify setup"'
+        }
+        lang="bash"
+        frame="terminal"
+        wrap
+      />
+      <p>
+        Preview uses default budgets: 500 rendered prose characters and 2,000
+        total characters. The configured Review Policy check is authoritative.
+      </p>
       <details class="disclosure">
         <summary>Counting, formatting, and exit codes</summary>
-        <p>Total length includes links, comments, and automation markup. A complete top-level Blacksmith <code>codesmith:footer</code> block is excluded; surrounding text still counts. Nonempty code fences must be closed and language-tagged.</p>
-        <p>Warnings exit <code>0</code>. Unreadable, oversized, or invalid input exits <code>2</code>. The shared commit Action runs advice on PR events, including metadata edits, without changing the PR or the commit-policy verdict.</p>
-        <p>Titles receive the same descriptive-subject advice. They also accept case-insensitive <code>gh-123:</code> and <code>bpo-123:</code> prefixes, optionally after a branch label such as <code>[3.14]</code>; these prefixes do not spend the target.</p>
+        <p>
+          Total length includes links, comments, and automation markup. A
+          complete top-level Blacksmith <code>codesmith:footer</code> block is
+          excluded; surrounding text still counts. Nonempty code fences must be
+          closed and language-tagged.
+        </p>
+        <p>
+          Warnings exit <code>0</code>. Unreadable, oversized, or invalid input
+          exits <code>2</code>. The shared commit Action runs advice on PR
+          events, including metadata edits, without changing the PR or the
+          commit-policy verdict.
+        </p>
+        <p>
+          Titles receive the same descriptive-subject advice. They also accept
+          case-insensitive <code>gh-123:</code> and <code>bpo-123:</code>{" "}
+          prefixes, optionally after a branch label such as <code>[3.14]</code>;
+          these prefixes do not spend the target.
+        </p>
       </details>
-      <p><a href={siteHref('/cli/#pull-request.text')}>PR text options</a></p>
+      <p>
+        <a href={siteHref("/cli/#pull-request.text")}>PR text options</a>
+      </p>
     </section>
 
     <section aria-labelledby="merge-risk-ratings">
       <h2 id="merge-risk-ratings">Include merge-risk verdicts</h2>
-      <p>Run the <code>merge-risk</code> skill before publishing. The <code>create-pr</code> skill adds its overall rating and five category verdicts:</p>
-      <Code code="npx skills add sarj-ai/repo-standards --skill create-pr --skill merge-risk --global" lang="bash" frame="terminal" wrap />
+      <p>
+        Run the <code>merge-risk</code> skill before publishing. The{" "}
+        <code>create-pr</code> skill adds its overall rating and five category
+        verdicts:
+      </p>
+      <Code
+        code="npx skills add sarj-ai/repo-standards --skill create-pr --skill merge-risk --global"
+        lang="bash"
+        frame="terminal"
+        wrap
+      />
       <Code code={mergeRiskExample} lang="markdown" frame="none" wrap />
-      <p>Use the verdicts from your assessment. Keep explanations and numerical scores outside this section.</p>
+      <p>
+        Use the verdicts from your assessment. Keep explanations and numerical
+        scores outside this section.
+      </p>
       <details class="disclosure">
         <summary>What Review Policy validates</summary>
-        <p>This section is required by default, even when no other headings are configured. A repository can set <code>require_merge_risk = false</code> under <code>pull_request.review_policy</code> and omit <code>Merge Risk</code> from <code>required_body_sections</code> to make it optional. Other required headings, review and check requirements still apply. When required, missing, duplicate, malformed, or incomplete verdicts fail. CI validates format and runs no model.</p>
-        <p>The original Warp merge-risk instructions are vendored byte for byte with their license and pinned source checksum.</p>
+        <p>
+          This section is required by default, even when no other headings are
+          configured. A repository can set{" "}
+          <code>require_merge_risk = false</code> under{" "}
+          <code>pull_request.review_policy</code> and omit{" "}
+          <code>Merge Risk</code> from <code>required_body_sections</code> to
+          make it optional. Other required headings, review and check
+          requirements still apply. When required, missing, duplicate,
+          malformed, or incomplete verdicts fail. CI validates format and runs
+          no model.
+        </p>
+        <p>
+          The original Warp merge-risk instructions are vendored byte for byte
+          with their license and pinned source checksum.
+        </p>
       </details>
-      <p>Since 8.25.0, <code>pull_request.review_policy</code> accepts and ignores the deprecated integer keys <code>zero_review_below_counted_lines</code> and <code>two_reviews_above_counted_lines</code>. The Review Policy Action also ignores <code>review-optional-enabled</code>.</p>
+      <p>
+        Since 8.25.0, <code>pull_request.review_policy</code> accepts and
+        ignores the deprecated integer keys{" "}
+        <code>zero_review_below_counted_lines</code> and{" "}
+        <code>two_reviews_above_counted_lines</code>. The Review Policy Action
+        also ignores <code>review-optional-enabled</code>.
+      </p>
     </section>
 
     <section aria-labelledby="reviewable-pr-history">
       <h2 id="reviewable-pr-history">Keep history reviewable</h2>
-      <p>The <code>create-pr</code> skill opens feature PRs, including drafts, with one commit. Before the first push and PR creation, it runs the pinned owner command on a clean trusted checkout:</p>
-      <Code code={'repo-standards pull-request prepare . --base origin/main --message "feat: describe the complete change" --trust-repository-code'} lang="bash" frame="terminal" wrap />
-      <p>Preparation is a separate POSIX operation. It preserves the original file tree and uses the unique merge base as the new parent, so an advanced target does not become an accidental deletion. Native commit hooks and signing still run; a hook failure restores the old ref while preserving edits. A hook that changes content stops publication for review. Original commits remain in the branch reflog. The command never pushes or opens a PR.</p>
-      <p>Keep existing-PR, promotion, release and sync histories intact. Rewriting an already-pushed feature branch requires a lease on the exact fetched remote SHA. PRs opened directly in GitHub are not rewritten; the existing CI history policy below continues to apply to subsequent review commits.</p>
+      <p>
+        The <code>create-pr</code> skill opens feature PRs, including drafts,
+        with one commit. Before the first push and PR creation, it runs the
+        pinned owner command on a clean trusted checkout:
+      </p>
+      <Code
+        code={
+          'repo-standards pull-request prepare . --base origin/main --message "feat: describe the complete change" --trust-repository-code'
+        }
+        lang="bash"
+        frame="terminal"
+        wrap
+      />
+      <p>
+        Preparation is a separate POSIX operation. It preserves the original
+        file tree and uses the unique merge base as the new parent, so an
+        advanced target does not become an accidental deletion. Native commit
+        hooks and signing still run; a hook failure restores the old ref while
+        preserving edits. A hook that changes content stops publication for
+        review. Original commits remain in the branch reflog. The command never
+        pushes or opens a PR.
+      </p>
+      <p>
+        Keep existing-PR, promotion, release and sync histories intact.
+        Rewriting an already-pushed feature branch requires a lease on the exact
+        fetched remote SHA. PRs opened directly in GitHub are not rewritten; the
+        existing CI history policy below continues to apply to subsequent review
+        commits.
+      </p>
       <p>The read-only history check counts only non-merge commits.</p>
       <ol class="process-flow history-flow">
-        <li><strong>Up to 5 commits</strong><span>No series numbering required by default.</span></li>
-        <li><strong>More than 5</strong><span>Number every subject <code>(1/N)</code> through <code>(N/N)</code>.</span></li>
-        <li><strong>Before merge</strong><span>CI checks the PR's direct base-to-head history.</span></li>
+        <li>
+          <strong>Up to 5 commits</strong>
+          <span>No series numbering required by default.</span>
+        </li>
+        <li>
+          <strong>More than 5</strong>
+          <span>
+            Number every subject <code>(1/N)</code> through <code>(N/N)</code>.
+          </span>
+        </li>
+        <li>
+          <strong>Before merge</strong>
+          <span>CI checks the PR's direct base-to-head history.</span>
+        </li>
       </ol>
-      <p>Series markers must form a complete, ordered ASCII series with unique indices and the actual total. Partial or zero-padded markers fail.</p>
-      <Code code="repo-standards pull-request commits . --advisory --quiet" lang="bash" frame="terminal" wrap />
-      <p><code>--quiet</code> suppresses only a completed pass. Findings and missing evidence stay visible.</p>
+      <p>
+        Series markers must form a complete, ordered ASCII series with unique
+        indices and the actual total. Partial or zero-padded markers fail.
+      </p>
+      <Code
+        code="repo-standards pull-request commits . --advisory --quiet"
+        lang="bash"
+        frame="terminal"
+        wrap
+      />
+      <p>
+        <code>--quiet</code> suppresses only a completed pass. Findings and
+        missing evidence stay visible.
+      </p>
       <details class="disclosure">
         <summary>Trusted configuration and transition exemptions</summary>
-        <p>Set local base discovery and narrowly scoped promotion edges in <code>.repo-standards/repository.toml</code>:</p>
+        <p>
+          Set local base discovery and narrowly scoped promotion edges in{" "}
+          <code>.repo-standards/repository.toml</code>:
+        </p>
         <Code code={transitions} lang="toml" frame="none" wrap />
-        <p>Strict CI reads the manifest from the exact PR base commit. A PR cannot raise its own limit or grant itself an exemption. Missing configuration keeps the five-commit default with no transition exemptions.</p>
-        <p>Each edge requires the configured destination, a same-repository PR, an immutable source-SHA branch suffix matching the PR head, and proof of source ancestry. Protect automation branch namespaces so only the promotion app can update them. Actors, bot identities, branch names alone, and forks grant no exemption.</p>
-        <p>Repeat one table per trusted edge. Ambiguous prefixes, unsafe refs, duplicate IDs, and more than 64 transitions are rejected. Explicit evidence and JSON transition flags remain available for non-GitHub providers.</p>
+        <p>
+          Strict CI reads the manifest from the exact PR base commit. A PR
+          cannot raise its own limit or grant itself an exemption. Missing
+          configuration keeps the five-commit default with no transition
+          exemptions.
+        </p>
+        <p>
+          Each edge requires the configured destination, a same-repository PR,
+          an immutable source-SHA branch suffix matching the PR head, and proof
+          of source ancestry. Protect automation branch namespaces so only the
+          promotion app can update them. Actors, bot identities, branch names
+          alone, and forks grant no exemption.
+        </p>
+        <p>
+          Repeat one table per trusted edge. Ambiguous prefixes, unsafe refs,
+          duplicate IDs, and more than 64 transitions are rejected. Explicit
+          evidence and JSON transition flags remain available for non-GitHub
+          providers.
+        </p>
       </details>
-      <p><a href={siteHref('/cli/#pull-request.commits')}>Commit-history options</a></p>
+      <p>
+        <a href={siteHref("/cli/#pull-request.commits")}>
+          Commit-history options
+        </a>
+      </p>
     </section>
 
     <section aria-labelledby="ci-and-hooks">
       <h2 id="ci-and-hooks">Connect local feedback and CI</h2>
       <table class="policy-table">
         <caption>Where each check runs</caption>
-        <thead><tr><th scope="col">Stage</th><th scope="col">What runs</th></tr></thead>
+        <thead>
+          <tr>
+            <th scope="col">Stage</th>
+            <th scope="col">What runs</th>
+          </tr>
+        </thead>
         <tbody>
-          <tr><th scope="row"><code>pre-commit</code></th><td>Exact staged repository checks; advisory history feedback.</td></tr>
-          <tr><th scope="row"><code>commit-msg</code></th><td>Header validation and safe normalization.</td></tr>
-          <tr><th scope="row"><code>pre-push</code></th><td>Advisory history check, including the latest commit.</td></tr>
-          <tr><th scope="row">PR CI</th><td>Authoritative direct history and every non-merge commit header.</td></tr>
+          <tr>
+            <th scope="row">
+              <code>pre-commit</code>
+            </th>
+            <td>Exact staged repository checks; advisory history feedback.</td>
+          </tr>
+          <tr>
+            <th scope="row">
+              <code>commit-msg</code>
+            </th>
+            <td>Header validation and safe normalization.</td>
+          </tr>
+          <tr>
+            <th scope="row">
+              <code>pre-push</code>
+            </th>
+            <td>Advisory history check, including the latest commit.</td>
+          </tr>
+          <tr>
+            <th scope="row">PR CI</th>
+            <td>
+              Authoritative direct history and every non-merge commit header.
+            </td>
+          </tr>
         </tbody>
       </table>
-      <p><a href={siteHref('/getting-started/#install')}>Shared setup</a> installs the canonical hooks. Local history is advisory because refs may be stale or shallow and <code>pre-commit</code> runs before the pending commit exists.</p>
+      <p>
+        <a href={siteHref("/getting-started/#install")}>Shared setup</a>{" "}
+        installs the canonical hooks. Local history is advisory because refs may
+        be stale or shallow and <code>pre-commit</code> runs before the pending
+        commit exists.
+      </p>
       <details class="disclosure">
         <summary>GitHub Actions integration</summary>
         <Code code={action} lang="yaml" frame="none" wrap />
         <p>Pass the event payload as a file for direct CLI use:</p>
-        <Code code={'repo-standards pull-request commits . --github-event "$GITHUB_EVENT_PATH"'} lang="bash" frame="terminal" wrap />
-        <p>CI uses exact direct base/head objects, refs, and numeric repository identities, never the synthetic merge commit in <code>GITHUB_SHA</code>. Exit <code>1</code> means a policy violation; <code>2</code> means incomplete evidence.</p>
-        <p>Stacked PRs use each PR's direct base. The Action marks <code>merge_group</code> as not applicable because those PRs were already evaluated; keep the containing required workflow enabled for it. The <code>edited</code> activity rechecks retargeted PRs.</p>
-        <p>Consumers that already lock Repo Standards can invoke its commands from their existing hook manager to share one environment.</p>
+        <Code
+          code={
+            'repo-standards pull-request commits . --github-event "$GITHUB_EVENT_PATH"'
+          }
+          lang="bash"
+          frame="terminal"
+          wrap
+        />
+        <p>
+          CI uses exact direct base/head objects, refs, and numeric repository
+          identities, never the synthetic merge commit in{" "}
+          <code>GITHUB_SHA</code>. Exit <code>1</code> means a policy violation;{" "}
+          <code>2</code> means incomplete evidence.
+        </p>
+        <p>
+          Stacked PRs use each PR's direct base. The Action marks{" "}
+          <code>merge_group</code> as not applicable because those PRs were
+          already evaluated; keep the containing required workflow enabled for
+          it. The <code>edited</code> activity rechecks retargeted PRs.
+        </p>
+        <p>
+          Consumers that already lock Repo Standards can invoke its commands
+          from their existing hook manager to share one environment.
+        </p>
       </details>
     </section>
   </article>

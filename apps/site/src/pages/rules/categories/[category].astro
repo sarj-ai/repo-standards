@@ -1,28 +1,36 @@
 ---
-import Breadcrumbs from '@sarj/design/Breadcrumbs.astro';
+import Breadcrumbs from "@sarj/design/Breadcrumbs.astro";
 
-import ReferencePage from '../../../components/reference-page.astro';
-import RuleDirectory from '../../../components/rule-directory.astro';
-import { referenceCatalog, type CategoryView } from '../../../lib/catalog';
-import { siteHref } from '../../../lib/site';
+import ReferencePage from "../../../components/reference-page.astro";
+import RuleDirectory from "../../../components/rule-directory.astro";
+import { referenceCatalog, type CategoryView } from "../../../lib/catalog";
+import { siteHref } from "../../../lib/site";
 
 export function getStaticPaths() {
   return referenceCatalog.map((category) => ({
     params: { category: category.category["category_id"] },
     props: { category },
-    }));
+  }));
 }
 
-interface Props { category: CategoryView }
+interface Props {
+  category: CategoryView;
+}
 const { category } = Astro.props;
 const rows = category.topics.flatMap((topic) => topic.rules);
 const ruleCount = category.ruleCount;
 ---
 
-<ReferencePage title={category.category.label} description={`${ruleCount} repository rules.`}>
+<ReferencePage
+  title={category.category.label}
+  description={`${ruleCount} repository rules.`}
+>
   <header class="directory-heading">
     <h1 class="engineering-visually-hidden">{category.category.label}</h1>
-    <Breadcrumbs ancestors={[{ label: 'Rules', href: siteHref('/rules/') }]} current={category.category.label} />
+    <Breadcrumbs
+      ancestors={[{ label: "Rules", href: siteHref("/rules/") }]}
+      current={category.category.label}
+    />
   </header>
   <div class="rule-catalog" data-category-id={category.category["category_id"]}>
     <RuleDirectory rows={rows} />

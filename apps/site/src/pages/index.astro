@@ -1,17 +1,26 @@
 ---
-import { siteHref } from '../lib/site';
-
-import ReferencePage from '../components/reference-page.astro';
+import ReferencePage from "../components/reference-page.astro";
+import { siteHref } from "../lib/site";
 ---
 
-<ReferencePage title="Repo Standards" description="Check repository structure, pull-request size, and Git policies from exact Git evidence.">
+<ReferencePage
+  title="Repo Standards"
+  description="Check repository structure, pull-request size, and Git policies from exact Git evidence."
+>
   <article class="overview">
     <header class="hero">
       <h1>Repo Standards</h1>
-      <p class="lede">Check repository structure, pull-request size, and Git history from exact Git evidence.</p>
+      <p class="lede">
+        Check repository structure, pull-request size, and Git history from
+        exact Git evidence.
+      </p>
       <div class="hero-actions">
-        <a class="primary-action" href={siteHref('/getting-started/')}>Get started <span aria-hidden="true">→</span></a>
-        <a class="secondary-action" href={siteHref('/rules/')}>Browse rules</a>
+        <a class="primary-action" href={siteHref("/getting-started/")}>
+          Get started <span aria-hidden="true">→</span>
+        </a>
+        <a class="secondary-action" href={siteHref("/rules/")}>
+          Browse rules
+        </a>
       </div>
     </header>
   </article>

@@ -1,9 +1,11 @@
 ---
-import CodeComparison from '@sarj/design/CodeComparison.astro';
+import CodeComparison from "@sarj/design/CodeComparison.astro";
 
-import type { RuleExampleView } from '../lib/rule-view';
+import type { RuleExampleView } from "../lib/rule-view";
 
-interface Props { example: RuleExampleView }
+interface Props {
+  example: RuleExampleView;
+}
 const { example } = Astro.props;
 ---
 
@@ -12,10 +14,22 @@ const { example } = Astro.props;
   title={example.title}
   before={{
     label: `Before — rejected · ${example.expectedSeverity}`,
-    files: [{ source: example.before, language: example.language, marks: example.marks.before }],
+    files: [
+      {
+        source: example.before,
+        language: example.language,
+        marks: example.marks.before,
+      },
+    ],
   }}
   after={{
-    label: 'After — preferred',
-    files: [{ source: example.after, language: example.language, marks: example.marks.after }],
+    label: "After — preferred",
+    files: [
+      {
+        source: example.after,
+        language: example.language,
+        marks: example.marks.after,
+      },
+    ],
   }}
 />
