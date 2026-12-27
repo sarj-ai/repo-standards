@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+import io
 from pathlib import PurePosixPath
 import re
 from typing import TYPE_CHECKING
+import zipfile
 
 from repo_standards.core.canonical import nearest_component
 from repo_standards.core.models import (
@@ -18,6 +20,8 @@ from repo_standards.core.models import (
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from repo_standards.core.models import (
         Manifest,
         MigrationComparison,
@@ -30,6 +34,7 @@ if TYPE_CHECKING:
 MIGRATION_CONSOLIDATION_RULE_ID = RuleId("repository/artifacts/migration-consolidation")
 _FLYWAY_VERSION = re.compile(r"[VU]([0-9]+(?:[._][0-9]+)*)__[^/]+\.sql\Z")
 _NESTED_REVISION_PARTS = 2
+_MAX_WHEEL_MIGRATION_BYTES = 1_048_576
 _DBMATE_MARKER = re.compile(r"--\s*migrate:(up|down)\b(.*)", re.IGNORECASE)
 _DBMATE_FILENAME = re.compile(r"([0-9]{14})(?![0-9]).*\.sql")
 _DBMATE_UP = re.compile(rb"^--[ \t]*migrate:up(?=[ \t\r]|$)", re.MULTILINE)
@@ -320,6 +325,20 @@ def _revision(path: str, root: str) -> str | None:
         return f"flyway:{version}"
     stem = relative.removesuffix(".sql")
     return stem.rpartition(".")[0] if stem.endswith((".up", ".down")) else stem
+
+
+def wheel_migrations(wheel: bytes) -> Mapping[str, bytes]:
+    try:
+        with zipfile.ZipFile(io.BytesIO(wheel)) as archive:
+            return {
+                path.name: archive.read(item)
+                for item in archive.infolist()
+                if (path := PurePosixPath(item.filename)).suffix == ".sql"
+                and path.parent.name == "migrations"
+                and item.file_size <= _MAX_WHEEL_MIGRATION_BYTES
+            }
+    except zipfile.BadZipFile:
+        return {}
 
 
 def is_non_consolidatable_migration(content: bytes) -> bool:

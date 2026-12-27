@@ -581,7 +581,9 @@ RULES = (
             "reviewed exception. For a duplicate dbmate version, assign an unused version to "
             "the unapplied file and update references to its path. Direct SQL files, up/down "
             "pairs, Flyway V/U versions and Prisma revision directories are recognized; "
-            "repeatable Flyway R__ scripts and other nested layouts are outside this rule."
+            "repeatable Flyway R__ scripts and other nested layouts are outside this rule. "
+            "A migration that a wheel tracked beside its folder ships byte for byte is not "
+            "counted: the package's repository owns that history."
         ),
         taxonomy=taxonomy(CHANGE_SAFETY, ARTIFACTS),
         examples=(

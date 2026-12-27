@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from itertools import batched
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 from repo_standards.core.errors import ConfigurationError
@@ -59,6 +60,7 @@ from repo_standards.policy_sarj.migrations import (
     is_non_consolidatable_migration,
     migration_roots,
     protected_roots,
+    wheel_migrations,
 )
 from repo_standards.policy_sarj.scripts import (
     UNREFERENCED_SCRIPT_RULE_ID,
@@ -68,7 +70,7 @@ from repo_standards.policy_sarj.scripts import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable, Mapping
     from datetime import date
     from pathlib import Path
 
@@ -392,6 +394,7 @@ def _with_migration_content_evidence(
         path for group in dbmate_version_candidates(comparison).values() for path in group
     }
     paths = tuple(sorted(changed | candidates))
+    shipped = _migrations_in_adjacent_wheels(root, head, comparison, changed)
     flagged: set[str] = set()
     dbmate_paths: set[str] = set()
     for batch in batched(paths, _BLOB_BATCH, strict=False):
@@ -399,7 +402,11 @@ def _with_migration_content_evidence(
         flagged.update(
             item.path
             for item in blobs
-            if item.path in changed and is_non_consolidatable_migration(item.content)
+            if item.path in changed
+            and (
+                is_non_consolidatable_migration(item.content)
+                or item.content in shipped.get(PurePosixPath(item.path), ())
+            )
         )
         dbmate_paths.update(
             item.path
@@ -413,6 +420,23 @@ def _with_migration_content_evidence(
         for item in comparison.head_files
     )
     return replace(comparison, head_files=files, dbmate_paths=frozenset(dbmate_paths))
+
+
+def _migrations_in_adjacent_wheels(
+    root: Path, head: GitIdentity, comparison: MigrationComparison, changed: Collection[str]
+) -> Mapping[PurePosixPath, Collection[bytes]]:
+    folders = {PurePosixPath(path).parent for path in changed}
+    shipped: defaultdict[PurePosixPath, set[bytes]] = defaultdict(set)
+    for item in comparison.head_files:
+        if not item.path.endswith(".whl"):
+            continue
+        beside = [folder for folder in folders if folder.parent == PurePosixPath(item.path).parent]
+        if beside:
+            wheel = read_tracked_blob_contents(root, (item.path,), identity=head)[0]
+            for name, content in wheel_migrations(wheel.content).items():
+                for folder in beside:
+                    shipped[folder / name].add(content)
+    return shipped
 
 
 def _changed_sql_paths(comparison: MigrationComparison, roots: tuple[str, ...]) -> set[str]:
