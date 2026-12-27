@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import io
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
+import zipfile
 
 import pytest
 from typer.testing import CliRunner
@@ -578,6 +580,45 @@ def test_lone_concurrent_index_revision_is_not_consolidatable(
     report = analyze_repository(RepositoryAnalysisRequest(root=repository, base_revision=base))
     assert report.completion == "complete"
     assert len(report.diagnostics) == expected
+
+
+def _wheel(sql: str, *names: str) -> bytes:
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as archive:
+        for name in names:
+            archive.writestr(f"package/migrations/{name}", sql)
+    return content.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("path", "wheel", "expected"),
+    [
+        pytest.param(
+            "engine/a.whl", _wheel(_COLUMN, "001.sql", "002.sql", "003.sql"), [], id="copied"
+        ),
+        pytest.param("engine/a.whl", _wheel(_COLUMN, "001.sql"), [2], id="two-local"),
+        pytest.param(
+            "engine/a.whl", _wheel(_LONE_INDEX, "001.sql", "002.sql", "003.sql"), [3], id="edited"
+        ),
+        pytest.param(
+            "other/a.whl", _wheel(_COLUMN, "001.sql", "002.sql", "003.sql"), [3], id="elsewhere"
+        ),
+        pytest.param("engine/a.whl", b"not a wheel", [3], id="unreadable"),
+    ],
+)
+def test_migrations_copied_from_the_wheel_beside_them_are_not_counted(
+    repository: Path, path: str, wheel: bytes, expected: list[int]
+) -> None:
+    base = _git(repository, "rev-parse", "HEAD")
+    for name in ("001.sql", "002.sql", "003.sql"):
+        _write(repository, f"engine/migrations/{name}", _COLUMN)
+    target = repository / path
+    target.parent.mkdir(exist_ok=True)
+    target.write_bytes(wheel)
+    _commit(repository)
+    report = analyze_repository(RepositoryAnalysisRequest(root=repository, base_revision=base))
+    assert report.completion == "complete"
+    assert [item.observed_value for item in report.diagnostics] == expected
 
 
 _VALIDATE_BODY = (
